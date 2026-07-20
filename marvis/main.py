@@ -8,9 +8,18 @@ from typing import Any
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from marvis.agents.orchestration import AgentDefinition, AgentRegistry, TaskOrchestrator
+from marvis.knowledge.temporal import TemporalSnapshotSystem
+from marvis.knowledge.wiki import QuantumWiki
+from marvis.knowledge.grover import grover_amplify
+from marvis.knowledge.cve import CVEFetcher
+from marvis.knowledge.git_tree import GitHubTreeTraverser
+from marvis.knowledge.memory import CVEMemory
+from marvis.knowledge.diff_analyzer import parse_git_diff
+from marvis.knowledge.cve_context_extractor import CVEContextExtractor
 from marvis.quantum.reasoning import (
     MeasurementDecision,
     QuantumMemory,
@@ -51,6 +60,27 @@ class TaskCompleteRequest(BaseModel):
     """Input payload for completing an orchestrated task."""
 
     result: dict[str, Any] = Field(default_factory=dict)
+
+
+class WikiArticleRequest(BaseModel):
+    title: str
+    content: str
+    links: list[str] = Field(default_factory=list)
+
+
+class RewindRequest(BaseModel):
+    state_id: str
+
+
+class GitTraverseRequest(BaseModel):
+    owner: str
+    repo: str
+    sha: str = "main"
+    year: str | None = None
+
+
+class DiffParseRequest(BaseModel):
+    raw_diff: str
 
 
 class WebSocketHub:
@@ -130,10 +160,29 @@ def _build_orchestrator() -> TaskOrchestrator:
 
 
 app = FastAPI(title="Marvis", version="0.1.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 ws_hub = WebSocketHub()
 quantum_loop = QuantumReasoningLoop(memory=QuantumMemory(), max_branches=3)
 orchestrator = _build_orchestrator()
 reasoning_sessions: dict[str, dict[str, Any]] = {}
+
+wiki = QuantumWiki()
+wiki.create_article("Qubit", "Fundamental unit of quantum info.")
+wiki.create_article("Superposition", "Ability to exist in multiple states.")
+wiki.create_article("Entanglement", "State synchronization between qubits.")
+
+temporal_system = TemporalSnapshotSystem()
+cve_fetcher = CVEFetcher()
+cve_memory = CVEMemory()
+cve_extractor = CVEContextExtractor(cve_fetcher=cve_fetcher)
 
 
 @app.get("/health")
@@ -237,3 +286,103 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
             await websocket.receive_text()
     except WebSocketDisconnect:
         ws_hub.disconnect(websocket)
+
+
+@app.get("/api/v1/wiki")
+def get_wiki(query: str = None) -> list[dict[str, Any]]:
+    if not query:
+        return list(wiki.articles.values())
+    
+    matches = []
+    for article in wiki.articles.values():
+        score = 0.0
+        if query.lower() in article["title"].lower():
+            score = 1.0
+        elif query.lower() in article["content"].lower():
+            score = 0.5
+            
+        if score > 0.0:
+            item = dict(article)
+            item["score"] = score
+            matches.append(item)
+            
+    if not matches:
+        return []
+        
+    amplified = grover_amplify(matches, iterations=1)
+    return sorted(amplified, key=lambda x: x["score"], reverse=True)
+
+
+@app.post("/api/v1/wiki")
+def create_wiki(request: WikiArticleRequest) -> dict[str, Any]:
+    article = wiki.create_article(request.title, request.content, request.links)
+    import copy
+    temporal_system.save_snapshot(str(uuid4()), copy.deepcopy(wiki.articles))
+    return article
+
+
+@app.get("/api/v1/cve/{cve_id}")
+def get_cve(cve_id: str) -> dict[str, Any]:
+    try:
+        return cve_fetcher.fetch_cve(cve_id)
+    except Exception as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@app.get("/api/v1/cve/{cve_id}/context")
+def get_cve_context(cve_id: str) -> dict[str, Any]:
+    try:
+        return cve_extractor.extract_context(cve_id)
+    except Exception as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@app.get("/api/v1/timeline")
+def get_timeline() -> list[dict[str, Any]]:
+    return temporal_system.get_history()
+
+
+@app.post("/api/v1/timeline/rewind")
+def rewind_timeline(request: RewindRequest) -> dict[str, Any]:
+    try:
+        wiki.articles = temporal_system.rewind_to(request.state_id)
+        return wiki.articles
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@app.get("/api/v1/search")
+def search(query: str = None) -> dict[str, Any]:
+    if not query:
+        raise HTTPException(status_code=400, detail="Query is required")
+    try:
+        response = orchestrator.genai_client.generate_content(
+            "gemini-flash-3.1-lite", 
+            query
+        )
+        return {"query": query, "result": response.text if hasattr(response, 'text') else str(response)}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/v1/git/traverse")
+def traverse_git(request: GitTraverseRequest) -> list[dict[str, Any]]:
+    traverser = GitHubTreeTraverser(request.owner, request.repo)
+    if request.year:
+        results = traverser.traverse_cves(request.year, request.sha)
+    else:
+        results = traverser.traverse(request.sha)
+    for res in results:
+        cve_memory.save_challenge(res['id'], res['keywords'], res['path'])
+    return results
+
+
+@app.get("/api/v1/git/search")
+def search_git(query: str) -> list[dict[str, Any]]:
+    return cve_memory.search_challenges(query)
+
+
+@app.post("/api/v1/diff/parse")
+def parse_diff(request: DiffParseRequest) -> list[dict[str, Any]]:
+    return parse_git_diff(request.raw_diff)
+
