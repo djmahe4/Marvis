@@ -8,18 +8,54 @@ interface Task {
 }
 
 const AgentOrchestratorVisualizer: React.FC = () => {
-  const [tasks] = useState<Task[]>([
-    { id: 'task-1', status: 'running', payload: 'Analyze Wiki' },
-    { id: 'task-2', status: 'queued', payload: 'Fetch CVEs' }
-  ]);
-  const [logs, setLogs] = useState<string[]>(['Agent system initialized...', 'Waiting for WebSocket connection...']);
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [logs, setLogs] = useState<string[]>(['Agent system initialized...', 'Connecting to WebSocket...']);
 
   useEffect(() => {
-    // In a real app, this would connect to /ws/agents
-    const interval = setInterval(() => {
-      setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] Ping from orchestrator`].slice(-10));
-    }, 5000);
-    return () => clearInterval(interval);
+    const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsHost = window.location.hostname ? `${window.location.hostname}:8000` : 'localhost:8000';
+    const wsUrl = `${wsProtocol}//${wsHost}/ws/agents`;
+    
+    const socket = new WebSocket(wsUrl);
+
+    socket.onopen = () => {
+      setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] WebSocket connected to ${wsUrl}`].slice(-15));
+    };
+
+    socket.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data);
+        if (data && data.task) {
+          const taskData = data.task;
+          const newTask: Task = {
+            id: taskData.task_id,
+            status: taskData.status,
+            payload: taskData.payload?.prompt || 'No payload'
+          };
+          
+          setTasks(prev => {
+            const filtered = prev.filter(t => t.id !== newTask.id);
+            return [newTask, ...filtered].slice(0, 10);
+          });
+
+          setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] Event: ${data.type} (Task ID: ${newTask.id})`].slice(-15));
+        }
+      } catch (err) {
+        console.error('Error parsing WS message:', err);
+      }
+    };
+
+    socket.onerror = (error) => {
+      setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] WebSocket Error`].slice(-15));
+    };
+
+    socket.onclose = () => {
+      setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] WebSocket connection closed`].slice(-15));
+    };
+
+    return () => {
+      socket.close();
+    };
   }, []);
 
   return (
