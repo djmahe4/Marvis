@@ -1,0 +1,113 @@
+"""Agent orchestration primitives with capped concurrency and shared state."""
+
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import Any
+from uuid import uuid4
+
+
+class TaskStatus(StrEnum):
+    """Lifecycle states for orchestrated tasks."""
+
+    QUEUED = "queued"
+    RUNNING = "running"
+    COMPLETED = "completed"
+
+
+@dataclass(slots=True)
+class AgentDefinition:
+    """Static metadata for one model-backed agent."""
+
+    name: str
+    model: str
+    capabilities: set[str]
+    requests_per_minute: int = 15
+    requests_per_day: int = 1500
+
+
+@dataclass(slots=True)
+class AgentTask:
+    """Represents a queued or running task for an agent."""
+
+    task_id: str
+    capability: str
+    payload: dict[str, Any]
+    status: TaskStatus = TaskStatus.QUEUED
+    assigned_agent: str | None = None
+    result: dict[str, Any] | None = None
+
+
+@dataclass(slots=True)
+class EntangledMemory:
+    """Shared belief state synchronized across agents."""
+
+    beliefs: dict[str, Any] = field(default_factory=dict)
+
+    def merge(self, values: dict[str, Any]) -> None:
+        """Merge new shared context into current beliefs."""
+        self.beliefs.update(values)
+
+
+class AgentRegistry:
+    """Registry for capability-based agent lookup."""
+
+    def __init__(self) -> None:
+        self._agents: dict[str, AgentDefinition] = {}
+
+    def register(self, definition: AgentDefinition) -> None:
+        """Register or replace an agent definition."""
+        self._agents[definition.name] = definition
+
+    def select_by_capability(self, capability: str) -> AgentDefinition:
+        """Find the first agent that supports the requested capability."""
+        for agent in self._agents.values():
+            if capability in agent.capabilities:
+                return agent
+        raise ValueError(f"No agent found for capability: {capability}")
+
+
+class TaskOrchestrator:
+    """Orchestrates task queue with at most two active agents in parallel."""
+
+    def __init__(self, registry: AgentRegistry, max_parallel: int = 2) -> None:
+        self.registry = registry
+        self.max_parallel = max_parallel
+        self.entangled_memory = EntangledMemory()
+        self._queue: deque[str] = deque()
+        self._tasks: dict[str, AgentTask] = {}
+        self._running: set[str] = set()
+
+    def submit(self, capability: str, payload: dict[str, Any]) -> AgentTask:
+        """Submit a task and schedule if capacity is available."""
+        task = AgentTask(task_id=str(uuid4()), capability=capability, payload=payload)
+        self._tasks[task.task_id] = task
+        self._queue.append(task.task_id)
+        self._schedule()
+        return task
+
+    def _schedule(self) -> None:
+        """Move queued tasks into running state while under parallel cap."""
+        while self._queue and len(self._running) < self.max_parallel:
+            task_id = self._queue.popleft()
+            task = self._tasks[task_id]
+            agent = self.registry.select_by_capability(task.capability)
+            task.status = TaskStatus.RUNNING
+            task.assigned_agent = agent.name
+            self._running.add(task_id)
+
+    def complete(self, task_id: str, result: dict[str, Any]) -> AgentTask:
+        """Mark a task completed and schedule the next queued task."""
+        task = self._tasks[task_id]
+        task.status = TaskStatus.COMPLETED
+        task.result = result
+        self._running.discard(task_id)
+        self.entangled_memory.merge({task_id: result})
+        self._schedule()
+        return task
+
+    def get(self, task_id: str) -> AgentTask:
+        """Get task details by identifier."""
+        return self._tasks[task_id]
