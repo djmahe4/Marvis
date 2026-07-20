@@ -16,6 +16,9 @@ from marvis.knowledge.temporal import TemporalSnapshotSystem
 from marvis.knowledge.wiki import QuantumWiki
 from marvis.knowledge.grover import grover_amplify
 from marvis.knowledge.cve import CVEFetcher
+from marvis.knowledge.git_tree import GitHubTreeTraverser
+from marvis.knowledge.memory import CVEMemory
+from marvis.knowledge.diff_analyzer import parse_git_diff
 from marvis.quantum.reasoning import (
     MeasurementDecision,
     QuantumMemory,
@@ -66,6 +69,17 @@ class WikiArticleRequest(BaseModel):
 
 class RewindRequest(BaseModel):
     state_id: str
+
+
+class GitTraverseRequest(BaseModel):
+    owner: str
+    repo: str
+    sha: str = "main"
+    year: str | None = None
+
+
+class DiffParseRequest(BaseModel):
+    raw_diff: str
 
 
 class WebSocketHub:
@@ -166,6 +180,7 @@ wiki.create_article("Entanglement", "State synchronization between qubits.")
 
 temporal_system = TemporalSnapshotSystem()
 cve_fetcher = CVEFetcher()
+cve_memory = CVEMemory()
 
 
 @app.get("/health")
@@ -338,3 +353,26 @@ def search(query: str = None) -> dict[str, Any]:
         return {"query": query, "result": response.text if hasattr(response, 'text') else str(response)}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/v1/git/traverse")
+def traverse_git(request: GitTraverseRequest) -> list[dict[str, Any]]:
+    traverser = GitHubTreeTraverser(request.owner, request.repo)
+    if request.year:
+        results = traverser.traverse_cves(request.year, request.sha)
+    else:
+        results = traverser.traverse(request.sha)
+    for res in results:
+        cve_memory.save_challenge(res['id'], res['keywords'], res['path'])
+    return results
+
+
+@app.get("/api/v1/git/search")
+def search_git(query: str) -> list[dict[str, Any]]:
+    return cve_memory.search_challenges(query)
+
+
+@app.post("/api/v1/diff/parse")
+def parse_diff(request: DiffParseRequest) -> list[dict[str, Any]]:
+    return parse_git_diff(request.raw_diff)
+

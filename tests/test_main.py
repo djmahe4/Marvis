@@ -72,5 +72,67 @@ class TestEndpoints(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["result"], "Mocked search result")
 
+    @patch("marvis.knowledge.git_tree.httpx.get")
+    def test_git_traverse(self, mock_get):
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {
+            "tree": [
+                {"path": "challenges/web/challenge1/vuln.py", "type": "blob", "sha": "123"},
+                {"path": "challenges/web/challenge1/README.md", "type": "blob", "sha": "124"}
+            ]
+        }
+        mock_get.return_value = mock_resp
+        
+        response = client.post("/api/v1/git/traverse", json={"owner": "test", "repo": "test", "sha": "main"})
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(len(response.json()) > 0)
+
+    @patch("marvis.knowledge.git_tree.httpx.get")
+    def test_git_search(self, mock_get):
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {
+            "tree": [
+                {"path": "challenges/web/challenge2/vuln.py", "type": "blob", "sha": "123"},
+                {"path": "challenges/web/challenge2/README.md", "type": "blob", "sha": "124"}
+            ]
+        }
+        mock_get.return_value = mock_resp
+        
+        client.post("/api/v1/git/traverse", json={"owner": "test", "repo": "test", "sha": "main"})
+        response = client.get("/api/v1/git/search?query=challenge2")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(len(response.json()) > 0)
+
+    def test_diff_parse(self):
+        diff = "--- a/test.py\n+++ b/test.py\n@@ -1,1 +1,1 @@\n-old\n+new\n"
+        response = client.post("/api/v1/diff/parse", json={"raw_diff": diff})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("added_lines", response.json()[0])
+
+    @patch("marvis.knowledge.git_tree.httpx.get")
+    def test_git_traverse_year(self, mock_get):
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {
+            "tree": [
+                {"path": "cves/2026/1xxx/CVE-2026-1234.json", "type": "blob", "sha": "123"},
+                {"path": "cves/2025/1xxx/CVE-2025-5678.json", "type": "blob", "sha": "124"}
+            ]
+        }
+        mock_get.return_value = mock_resp
+        
+        response = client.post("/api/v1/git/traverse", json={
+            "owner": "test",
+            "repo": "test",
+            "sha": "main",
+            "year": "2026"
+        })
+        self.assertEqual(response.status_code, 200)
+        results = response.json()
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["id"], "CVE-2026-1234")
+
 if __name__ == "__main__":
     unittest.main()
