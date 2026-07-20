@@ -14,7 +14,7 @@ class GitHubTreeTraverser:
         if token:
             headers["Authorization"] = f"token {token}"
             
-        response = httpx.get(url, headers=headers)
+        response = httpx.get(url, headers=headers, timeout=10.0)
         if response.status_code != 200:
             raise RuntimeError(f"Failed to fetch tree: {response.status_code}")
             
@@ -46,7 +46,7 @@ class GitHubTreeTraverser:
         if token:
             headers["Authorization"] = f"token {token}"
             
-        response = httpx.get(url, headers=headers)
+        response = httpx.get(url, headers=headers, timeout=10.0)
         if response.status_code != 200:
             raise RuntimeError(f"Failed to fetch tree: {response.status_code}")
             

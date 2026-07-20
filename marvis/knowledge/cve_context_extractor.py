@@ -49,7 +49,7 @@ class CVEContextExtractor:
 
             logging.info(f"Fetching diff from: {diff_url}")
             try:
-                resp = httpx.get(diff_url, follow_redirects=True)
+                resp = httpx.get(diff_url, follow_redirects=True, timeout=10.0)
                 if resp.status_code == 200:
                     parsed_diff = parse_git_diff(resp.text)
                     diffs.append({

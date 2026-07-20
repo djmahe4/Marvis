@@ -1,6 +1,7 @@
 # marvis/knowledge/temporal.py
 from dataclasses import dataclass
 from typing import Any
+import copy
 
 @dataclass
 class Snapshot:
@@ -21,5 +22,5 @@ class TemporalSnapshotSystem:
         for idx, snap in enumerate(self._snapshots):
             if snap.state_id == state_id:
                 self._snapshots = self._snapshots[:idx + 1]
-                return snap.data
+                return copy.deepcopy(snap.data)
         raise ValueError(f"State {state_id} not found")

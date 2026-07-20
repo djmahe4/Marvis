@@ -36,7 +36,10 @@ class CVEMemory:
         conn = sqlite3.connect(self.db_path)
         try:
             conn.row_factory = sqlite3.Row
-            cursor = conn.execute("SELECT * FROM challenge_records")
+            cursor = conn.execute(
+                "SELECT * FROM challenge_records WHERE keywords LIKE ?", 
+                (f"%{keyword}%",)
+            )
             for row in cursor.fetchall():
                 keywords = json.loads(row["keywords"])
                 if any(keyword.lower() in kw.lower() for kw in keywords):
