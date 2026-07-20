@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import asdict
 from typing import Any
 from uuid import uuid4
@@ -15,6 +16,7 @@ from marvis.quantum.reasoning import (
     QuantumMemory,
     QuantumReasoningLoop,
 )
+from marvis.genai_client import GenAIClient
 
 
 class SuperpositionRequest(BaseModel):
@@ -73,8 +75,22 @@ class WebSocketHub:
             await connection.send_json(message)
 
 
+def handle_status_change(task) -> None:
+    """Callback triggered on task status changes to broadcast WebSocket events."""
+    import asyncio
+    try:
+        loop = asyncio.get_running_loop()
+        loop.create_task(ws_hub.broadcast({
+            "type": f"task_{task.status}",
+            "task_id": task.task_id,
+            "task": asdict(task)
+        }))
+    except RuntimeError:
+        pass
+
+
 def _build_orchestrator() -> TaskOrchestrator:
-    """Create orchestrator with Phase 1 default agent definitions."""
+    """Create orchestrator with Phase 1 default agent definitions and active client."""
     registry = AgentRegistry()
     registry.register(
         AgentDefinition(
@@ -100,7 +116,17 @@ def _build_orchestrator() -> TaskOrchestrator:
             requests_per_day=500,
         )
     )
-    return TaskOrchestrator(registry=registry, max_parallel=2)
+    
+    primary_key = os.environ.get("GEMINI_API_KEY") or "DUMMY_PRIMARY_KEY"
+    secondary_key = os.environ.get("GEMINI_API_KEY_SECONDARY")
+    genai_client = GenAIClient(primary_key=primary_key, secondary_key=secondary_key)
+    
+    return TaskOrchestrator(
+        registry=registry,
+        max_parallel=2,
+        genai_client=genai_client,
+        on_status_change=handle_status_change
+    )
 
 
 app = FastAPI(title="Marvis", version="0.1.0")

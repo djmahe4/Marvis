@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections import deque
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any
+import logging
+from typing import Any, Callable
 from uuid import uuid4
+from marvis.genai_client import GenAIClient
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 
 
 class TaskStatus(StrEnum):
@@ -70,11 +75,19 @@ class AgentRegistry:
 
 
 class TaskOrchestrator:
-    """Orchestrates task queue with at most two active agents in parallel."""
+    """Orchestrates task queue with at most two active agents in parallel, executing tasks actively."""
 
-    def __init__(self, registry: AgentRegistry, max_parallel: int = 2) -> None:
+    def __init__(
+        self,
+        registry: AgentRegistry,
+        max_parallel: int = 2,
+        genai_client: GenAIClient | None = None,
+        on_status_change: Callable[[AgentTask], Any] | None = None,
+    ) -> None:
         self.registry = registry
         self.max_parallel = max_parallel
+        self.genai_client = genai_client
+        self.on_status_change = on_status_change
         self.entangled_memory = EntangledMemory()
         self._queue: deque[str] = deque()
         self._tasks: dict[str, AgentTask] = {}
@@ -85,6 +98,8 @@ class TaskOrchestrator:
         task = AgentTask(task_id=str(uuid4()), capability=capability, payload=payload)
         self._tasks[task.task_id] = task
         self._queue.append(task.task_id)
+        if self.on_status_change:
+            self.on_status_change(task)
         self._schedule()
         return task
 
@@ -97,6 +112,39 @@ class TaskOrchestrator:
             task.status = TaskStatus.RUNNING
             task.assigned_agent = agent.name
             self._running.add(task_id)
+            
+            if self.on_status_change:
+                self.on_status_change(task)
+                
+            # Actively execute the task in the background
+            try:
+                loop = asyncio.get_running_loop()
+                loop.create_task(self._run_task_background(task_id, agent))
+            except RuntimeError:
+                # No running event loop (e.g. synchronous tests)
+                pass
+
+    async def _run_task_background(self, task_id: str, agent: AgentDefinition) -> None:
+        task = self._tasks[task_id]
+        if not self.genai_client:
+            logging.warning("No GenAIClient configured. Task remains in RUNNING state.")
+            return
+
+        try:
+            # Extract prompt or payload content
+            prompt = task.payload.get("prompt", "Hello")
+            
+            # Execute synchronous SDK call in a separate thread to avoid blocking the event loop
+            response = await asyncio.to_thread(
+                self.genai_client.generate_content,
+                model=agent.model,
+                contents=prompt
+            )
+            result = {"response": response.text}
+            self.complete(task_id, result)
+        except Exception as e:
+            logging.error(f"Task {task_id} execution failed: {e}")
+            self.complete(task_id, {"error": str(e)})
 
     def complete(self, task_id: str, result: dict[str, Any]) -> AgentTask:
         """Mark a task completed and schedule the next queued task."""
@@ -105,6 +153,10 @@ class TaskOrchestrator:
         task.result = result
         self._running.discard(task_id)
         self.entangled_memory.merge({task_id: result})
+        
+        if self.on_status_change:
+            self.on_status_change(task)
+            
         self._schedule()
         return task
 

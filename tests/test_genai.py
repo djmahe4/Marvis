@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 import time
 import os
+import asyncio
 from marvis.genai_client import RateLimiter, GenAIClient
 
 class TestRateLimiter(unittest.TestCase):
@@ -94,6 +95,58 @@ class TestGenAIClient(unittest.TestCase):
         # Should have slept for retries
         self.assertTrue(mock_sleep.called)
         self.assertEqual(mock_sleep.call_count, 2)
+
+
+from marvis.agents.orchestration import AgentDefinition, AgentRegistry, TaskOrchestrator, TaskStatus
+
+class TestActiveOrchestrator(unittest.IsolatedAsyncioTestCase):
+    @patch("google.genai.Client")
+    async def test_active_execution_success(self, mock_genai_client):
+        # Setup mocks
+        mock_instance = MagicMock()
+        mock_instance.models.generate_content.return_value = MagicMock(text="Model output content")
+        mock_genai_client.return_value = mock_instance
+        
+        # Setup GenAIClient
+        genai_client = GenAIClient(
+            primary_key="PRIMARY_KEY_123",
+            secondary_key=None,
+            rpm=10,
+            rpd_limits={"gemma-4-31b-it": 10}
+        )
+        
+        # Setup Orchestrator
+        registry = AgentRegistry()
+        registry.register(
+            AgentDefinition(
+                name="Researcher",
+                model="gemma-4-31b-it",
+                capabilities={"research"}
+            )
+        )
+        
+        status_changes = []
+        def on_status_change(task):
+            status_changes.append(task.status)
+            
+        orchestrator = TaskOrchestrator(
+            registry=registry,
+            max_parallel=2,
+            genai_client=genai_client,
+            on_status_change=on_status_change
+        )
+        
+        # Submit task
+        task = orchestrator.submit("research", {"prompt": "What is 2+2?"})
+        
+        # Give the event loop a chance to run the background tasks
+        await asyncio.sleep(0.1)
+        
+        # Verify execution succeeded and status updated
+        self.assertEqual(task.status, TaskStatus.COMPLETED)
+        self.assertEqual(task.result, {"response": "Model output content"})
+        self.assertIn(TaskStatus.RUNNING, status_changes)
+        self.assertIn(TaskStatus.COMPLETED, status_changes)
 
 
 if __name__ == "__main__":
