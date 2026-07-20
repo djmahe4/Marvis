@@ -1,0 +1,100 @@
+import unittest
+from unittest.mock import MagicMock, patch
+import time
+import os
+from marvis.genai_client import RateLimiter, GenAIClient
+
+class TestRateLimiter(unittest.TestCase):
+    def test_rpd_limit_exceeded(self):
+        # Setup RPD limit of 2 for a test model
+        limiter = RateLimiter(rpm=5, rpd_limits={"test-model": 2})
+        
+        # Make 2 requests
+        limiter.check_and_wait("test-model")
+        limiter.record_request("test-model")
+        
+        limiter.check_and_wait("test-model")
+        limiter.record_request("test-model")
+        
+        # 3rd request should fail
+        with self.assertRaises(ValueError) as context:
+            limiter.check_and_wait("test-model")
+        self.assertIn("RPD limit of 2 exceeded", str(context.exception))
+
+    def test_rpm_limit_wait(self):
+        # Setup RPM limit of 3
+        limiter = RateLimiter(rpm=3, rpd_limits={"test-model": 10})
+        
+        current_time = [1000.0]
+        
+        def fake_time():
+            return current_time[0]
+            
+        def fake_sleep(seconds):
+            current_time[0] += seconds
+
+        with patch("time.time", side_effect=fake_time), patch("time.sleep", side_effect=fake_sleep) as mock_sleep:
+            # Simulate 3 requests immediately
+            for _ in range(3):
+                limiter.check_and_wait("test-model")
+                limiter.record_request("test-model")
+                
+            # The 4th request within 60s should trigger check_and_wait which sleeps
+            limiter.check_and_wait("test-model")
+            self.assertTrue(mock_sleep.called)
+
+
+class TestGenAIClient(unittest.TestCase):
+    @patch("google.genai.Client")
+    def test_key_rotation_on_failure(self, mock_genai_client):
+        # Create client mocks
+        primary_mock_instance = MagicMock()
+        secondary_mock_instance = MagicMock()
+        
+        # When calling generate_content on primary, raise an error. Secondary should succeed.
+        primary_mock_instance.models.generate_content.side_effect = Exception("API Key Expired or Quota Exceeded")
+        secondary_mock_instance.models.generate_content.return_value = MagicMock(text="Success response")
+        
+        # Set mock return values for genai.Client instantiation
+        mock_genai_client.side_effect = [primary_mock_instance, secondary_mock_instance]
+        
+        client = GenAIClient(
+            primary_key="PRIMARY_KEY_123",
+            secondary_key="SECONDARY_KEY_456",
+            rpm=10,
+            rpd_limits={"test-model": 10}
+        )
+        
+        # Call generate_content. It should fail on primary, switch to secondary, and succeed.
+        response = client.generate_content("test-model", "Hello")
+        
+        self.assertEqual(response.text, "Success response")
+        self.assertEqual(client.current_key, "SECONDARY_KEY_456")
+        self.assertEqual(mock_genai_client.call_count, 2)
+
+    @patch("google.genai.Client")
+    @patch("time.sleep")
+    def test_wait_and_resume_when_all_fail(self, mock_sleep, mock_genai_client):
+        # Create client mock that always fails
+        mock_instance = MagicMock()
+        mock_instance.models.generate_content.side_effect = Exception("General API Error")
+        mock_genai_client.return_value = mock_instance
+        
+        # Client with only primary key (no secondary key)
+        client = GenAIClient(
+            primary_key="PRIMARY_KEY_123",
+            secondary_key=None,
+            rpm=10,
+            rpd_limits={"test-model": 10}
+        )
+        
+        with self.assertRaises(Exception):
+            client.generate_content("test-model", "Hello")
+            
+        # Should have slept for retries
+        self.assertTrue(mock_sleep.called)
+        self.assertEqual(mock_sleep.call_count, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
