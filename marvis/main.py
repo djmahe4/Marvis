@@ -19,6 +19,7 @@ from marvis.knowledge.cve import CVEFetcher
 from marvis.knowledge.git_tree import GitHubTreeTraverser
 from marvis.knowledge.memory import CVEMemory
 from marvis.knowledge.diff_analyzer import parse_git_diff
+from marvis.knowledge.cve_context_extractor import CVEContextExtractor
 from marvis.quantum.reasoning import (
     MeasurementDecision,
     QuantumMemory,
@@ -181,6 +182,7 @@ wiki.create_article("Entanglement", "State synchronization between qubits.")
 temporal_system = TemporalSnapshotSystem()
 cve_fetcher = CVEFetcher()
 cve_memory = CVEMemory()
+cve_extractor = CVEContextExtractor(cve_fetcher=cve_fetcher)
 
 
 @app.get("/health")
@@ -323,6 +325,14 @@ def create_wiki(request: WikiArticleRequest) -> dict[str, Any]:
 def get_cve(cve_id: str) -> dict[str, Any]:
     try:
         return cve_fetcher.fetch_cve(cve_id)
+    except Exception as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@app.get("/api/v1/cve/{cve_id}/context")
+def get_cve_context(cve_id: str) -> dict[str, Any]:
+    try:
+        return cve_extractor.extract_context(cve_id)
     except Exception as e:
         raise HTTPException(status_code=404, detail=str(e))
 

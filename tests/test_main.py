@@ -134,5 +134,33 @@ class TestEndpoints(unittest.TestCase):
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0]["id"], "CVE-2026-1234")
 
+    @patch("marvis.knowledge.cve.CVEFetcher.fetch_cve")
+    @patch("marvis.knowledge.cve_context_extractor.httpx.get")
+    def test_get_cve_context(self, mock_get, mock_fetch):
+        mock_fetch.return_value = {
+            "containers": {
+                "cna": {
+                    "descriptions": [{"value": "Vulnerability description"}],
+                    "references": [{"url": "https://github.com/owner/repo/commit/12345"}]
+                }
+            }
+        }
+        
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.text = (
+            "+++ b/src/vuln.py\n"
+            "-old_code\n"
+            "+new_code\n"
+        )
+        mock_get.return_value = mock_resp
+        
+        response = client.get("/api/v1/cve/CVE-2026-9999/context")
+        self.assertEqual(response.status_code, 200)
+        res = response.json()
+        self.assertEqual(res["cve_id"], "CVE-2026-9999")
+        self.assertEqual(res["description"], "Vulnerability description")
+        self.assertEqual(len(res["diffs"]), 1)
+
 if __name__ == "__main__":
     unittest.main()
