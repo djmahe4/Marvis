@@ -5,6 +5,41 @@ const WikiSearch: React.FC = () => {
   const [groverEnabled, setGroverEnabled] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
+  const [title, setTitle] = useState('');
+  const [content, setContent] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [statusMessage, setStatusMessage] = useState('');
+
+  const handleSubmittingArticle = async () => {
+    if (!title || !content) {
+      setStatusMessage('Please enter both title and content.');
+      return;
+    }
+    setSubmitting(true);
+    setStatusMessage('Submitting...');
+    try {
+      const host = window.location.hostname ? `${window.location.hostname}:8000` : 'localhost:8000';
+      const apiBase = `${window.location.protocol}//${host}`;
+      const response = await fetch(`${apiBase}/api/v1/wiki`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title, content, links: [] })
+      });
+      if (response.ok) {
+        setStatusMessage('Article submitted successfully!');
+        setTitle('');
+        setContent('');
+      } else {
+        setStatusMessage('Failed to submit article.');
+      }
+    } catch (err) {
+      console.error(err);
+      setStatusMessage('Error submitting article.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -57,9 +92,29 @@ const WikiSearch: React.FC = () => {
           Submit New Article
         </h2>
         <div className="space-y-4">
-          <input type="text" className="input-glass w-full" placeholder="Article Title" />
-          <textarea className="input-glass w-full h-32 resize-none" placeholder="Article Content..." />
-          <button className="btn-primary px-6 py-2 w-full md:w-auto">Submit Article</button>
+          <input 
+            type="text" 
+            className="input-glass w-full" 
+            placeholder="Article Title" 
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+          />
+          <textarea 
+            className="input-glass w-full h-32 resize-none" 
+            placeholder="Article Content..." 
+            value={content}
+            onChange={(e) => setContent(e.target.value)}
+          />
+          <div className="flex items-center justify-between">
+            <button 
+              className="btn-primary px-6 py-2 w-full md:w-auto"
+              onClick={handleSubmittingArticle}
+              disabled={submitting}
+            >
+              {submitting ? 'Submitting...' : 'Submit Article'}
+            </button>
+            {statusMessage && <span className="text-sm text-gray-300">{statusMessage}</span>}
+          </div>
         </div>
       </div>
 
