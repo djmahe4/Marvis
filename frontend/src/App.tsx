@@ -3,9 +3,10 @@ import QuantumCircuitVisualizer from './components/QuantumCircuitVisualizer';
 import AgentOrchestratorVisualizer from './components/AgentOrchestratorVisualizer';
 import LearningAnalytics from './components/LearningAnalytics';
 import WikiSearch from './components/WikiSearch';
-import { LayoutDashboard, BookOpen, Cpu } from 'lucide-react';
+import ResearchAggregator from './components/ResearchAggregator';
+import { LayoutDashboard, BookOpen, Cpu, Telescope } from 'lucide-react';
 
-type Tab = 'dashboard' | 'wiki' | 'circuit';
+type Tab = 'dashboard' | 'wiki' | 'circuit' | 'research';
 
 const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<Tab>('dashboard');
@@ -57,6 +58,18 @@ const App: React.FC = () => {
             <Cpu className="w-5 h-5" />
             <span className="font-medium">Circuit Builder</span>
           </button>
+
+          <button
+            onClick={() => setActiveTab('research')}
+            className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all ${
+              activeTab === 'research'
+                ? 'bg-teal-500/20 text-teal-300 border border-teal-500/30 shadow-[0_0_15px_rgba(45,212,191,0.15)]'
+                : 'text-gray-400 hover:bg-white/5 hover:text-gray-200'
+            }`}
+          >
+            <Telescope className="w-5 h-5" />
+            <span className="font-medium">Research</span>
+          </button>
         </nav>
 
         <div className="p-4 m-4 rounded-xl bg-black/40 border border-white/5">
@@ -90,6 +103,10 @@ const App: React.FC = () => {
             <div className="max-w-3xl">
               <QuantumCircuitVisualizer />
             </div>
+          )}
+
+          {activeTab === 'research' && (
+            <ResearchAggregator />
           )}
         </div>
       </main>

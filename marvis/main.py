@@ -17,7 +17,9 @@ from marvis.knowledge.wiki import QuantumWiki
 from marvis.knowledge.grover import grover_amplify
 from marvis.knowledge.cve import CVEFetcher
 from marvis.knowledge.git_tree import GitHubTreeTraverser
-from marvis.knowledge.memory import CVEMemory
+from marvis.knowledge.memory import CVEMemory, ResearchMemory
+from marvis.knowledge.research import BlogResearchAggregator, DEFAULT_SOURCE_LISTS
+from marvis.knowledge.scraper import SiteScraper
 from marvis.knowledge.diff_analyzer import parse_git_diff
 from marvis.knowledge.cve_context_extractor import CVEContextExtractor
 from marvis.quantum.reasoning import (
@@ -81,6 +83,23 @@ class GitTraverseRequest(BaseModel):
 
 class DiffParseRequest(BaseModel):
     raw_diff: str
+
+
+class ScrapeSiteRequest(BaseModel):
+    """Input payload for the homepage -> latest-posts -> content scraper."""
+
+    homepage_url: str
+    post_limit: int = 5
+    persist: bool = False
+
+
+class ResearchAggregateRequest(BaseModel):
+    """Input payload for aggregating and deduping source lists."""
+
+    list_urls: list[str] = Field(default_factory=list)
+    filter_domain: str | None = None
+    persist: bool = False
+    use_default: bool = False
 
 
 class WebSocketHub:
@@ -183,6 +202,10 @@ temporal_system = TemporalSnapshotSystem()
 cve_fetcher = CVEFetcher()
 cve_memory = CVEMemory()
 cve_extractor = CVEContextExtractor(cve_fetcher=cve_fetcher)
+
+research_aggregator = BlogResearchAggregator()
+research_memory = ResearchMemory()
+site_scraper = SiteScraper()
 
 
 @app.get("/health")
@@ -385,4 +408,64 @@ def search_git(query: str) -> list[dict[str, Any]]:
 @app.post("/api/v1/diff/parse")
 def parse_diff(request: DiffParseRequest) -> list[dict[str, Any]]:
     return parse_git_diff(request.raw_diff)
+
+
+@app.post("/api/v1/research/aggregate")
+def aggregate_research(request: ResearchAggregateRequest) -> dict[str, Any]:
+    """Fetch source-list URLs, extract/resolve-feeds/dedupe/group referenced links
+    by domain, correlate domains across lists, and optionally persist the unique
+    set into the searchable index. Pass `use_default: true` to run the curated
+    pipeline over the built-in cybersecurity blog/RSS source lists."""
+    if request.use_default:
+        source_list_label = "default_pipeline"
+        try:
+            result = research_aggregator.run_default_pipeline(request.filter_domain)
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=str(e))
+    else:
+        if not request.list_urls:
+            raise HTTPException(status_code=400, detail="list_urls is required")
+        source_list_label = ", ".join(request.list_urls)
+        try:
+            result = research_aggregator.aggregate(request.list_urls, request.filter_domain)
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=str(e))
+
+    if request.persist:
+        for domain, urls in result["groups"].items():
+            keywords = [domain] + result["correlated_domains"].get(domain, [])
+            for url in urls:
+                research_memory.save_source(url, domain, source_list_label, keywords=keywords)
+
+    return result
+
+
+@app.get("/api/v1/research/default-sources")
+def get_default_research_sources() -> dict[str, list[str]]:
+    """List the curated default source lists used by the built-in research pipeline."""
+    return DEFAULT_SOURCE_LISTS
+
+
+@app.get("/api/v1/research/sources")
+def search_research_sources(query: str = "") -> list[dict[str, Any]]:
+    """Search previously persisted research sources by URL, domain, or keyword."""
+    return research_memory.search_sources(query)
+
+
+@app.post("/api/v1/research/scrape")
+def scrape_site(request: ScrapeSiteRequest) -> dict[str, Any]:
+    """Scrape a homepage for its latest posts and extract each post's content,
+    for sites that don't publish an RSS/Atom feed. Applies per-domain rate
+    limiting and honors robots.txt."""
+    try:
+        result = site_scraper.scrape_site(request.homepage_url, request.post_limit)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+    if request.persist:
+        domain = site_scraper._domain(request.homepage_url)
+        for post in result["posts"]:
+            research_memory.save_source(post["link"], domain, request.homepage_url, keywords=[domain])
+
+    return result
 
