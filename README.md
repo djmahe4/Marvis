@@ -29,10 +29,20 @@ Converts a passive state machine into an active execution engine:
 - **CVE v5 GitHub Fetcher**: Dynamic API parser fetching security entries directly from the official `cvelistV5` repository.
 - **Temporal Snapshot Timeline**: Preserves state timelines of the wiki, supporting complete environment rollbacks.
 
-### 🎨 4. React + TypeScript Glassmorphic Frontend
+### 🔭 4. Research Aggregation, Feeds & Scraping
+- **Source-List Aggregator**: Fetches GitHub-hosted blog/feed lists (README/blob/tree/raw), extracts every referenced URL, dedupes, and groups the result by domain.
+- **RSS/Atom Resolution**: Any discovered feed URL is resolved via `feedparser` into its real entries (title, link, published date), not left as an opaque link.
+- **Cross-List Correlation**: Domains referenced by more than one curated source list are flagged as cross-referenced — a signal of corroborated, widely-cited sources.
+- **Curated Pipeline, Step-Through**: Six built-in cybersecurity source lists (`netbiosX/CyberSec-Blogs`, `iNadeemDev/cyber-threat-intel-rss-feeds`, `muchdogesec/awesome_threat_intel_blogs`, `mr-r3b00t/cyber_rss`, `lwkb808/allinfosecnews_sources`, `TalEliyahu/awesome-security-newsletters`), run one at a time and reviewed before continuing, rather than all at once.
+- **Homepage Scraper (No RSS)**: For sites without a feed — discovers likely post links on a homepage and extracts each post's title/text with a readability-style heuristic. Applies per-domain rate limiting and honors `robots.txt`.
+- **Persistent Source Index**: Discovered sources are saved to a searchable SQLite index (`ResearchMemory`).
+- **On-Command Agentic Analysis**: A dedicated `Research Scout` agent synthesizes gathered sources only when explicitly triggered — never automatically — seeded by a reasoning-loop configuration (see below).
+
+### 🎨 5. React + TypeScript Glassmorphic Frontend
 A gorgeous dark-mode web app (`frontend/`) structured with:
 - **Wiki Search & CVE Tool**: Grover-boosted search interface, article creation, dynamic CVE database viewer, and timeline rewinder.
-- **Quantum Circuit Visualizer**: Graphical interface to place Hadamard (`H`), `CNOT`, and Pauli-X (`X`) gates on Qubits, with measurement simulation.
+- **Quantum Circuit Visualizer**: Graphical interface to place Hadamard (`H`), `CNOT`, and Pauli-X (`X`) gates on Qubits. "Measure / Collapse" compiles the circuit into a reasoning-loop configuration (branch count, entanglement strength, depth) instead of a simulated measurement, which can then be applied to Research analysis.
+- **Research Tab**: The source aggregator, curated-pipeline stepper, homepage scraper, and on-command AI analysis panel described above.
 - **Agent Queue Visualizer**: Real-time WebSocket timeline monitoring agent queues and task executions.
 - **Learning Analytics**: Bar charts tracking RPD usage and task statistics via Recharts.
 

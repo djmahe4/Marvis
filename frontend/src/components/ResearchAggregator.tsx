@@ -37,6 +37,19 @@ interface SourceRecord {
   created_at: string;
 }
 
+interface AnalyzeBranch {
+  branch_id: string;
+  hypothesis: string;
+  confidence: number;
+  evidence: string[];
+}
+
+interface AnalyzeResult {
+  session_id: string;
+  task_id: string;
+  branches: AnalyzeBranch[];
+}
+
 const apiBase = () => {
   const host = window.location.hostname ? `${window.location.hostname}:8000` : 'localhost:8000';
   return `${window.location.protocol}//${host}`;
@@ -64,6 +77,11 @@ const ResearchAggregator: React.FC<ResearchAggregatorProps> = ({ reasoningConfig
   const [stepOrder, setStepOrder] = useState<string[]>([]);
   const [runningLabel, setRunningLabel] = useState<string | null>(null);
   const [stepStatus, setStepStatus] = useState('');
+
+  const [analyzeTopic, setAnalyzeTopic] = useState('');
+  const [analyzing, setAnalyzing] = useState(false);
+  const [analyzeStatus, setAnalyzeStatus] = useState('');
+  const [analyzeResult, setAnalyzeResult] = useState<AnalyzeResult | null>(null);
 
   const [homepageUrl, setHomepageUrl] = useState('');
   const [postLimit, setPostLimit] = useState(5);
@@ -190,6 +208,56 @@ const ResearchAggregator: React.FC<ResearchAggregatorProps> = ({ reasoningConfig
   }
   const remainingLabels = (defaultLabels ?? []).filter((l) => !stepOrder.includes(l));
 
+  // URLs currently visible on screen, gathered from whichever panels have results,
+  // used as the source set for on-command AI analysis.
+  const gatheredUrls: string[] = [];
+  if (result) {
+    for (const urls of Object.values(result.groups)) gatheredUrls.push(...urls);
+  }
+  for (const stepResult of Object.values(stepResults)) {
+    for (const urls of Object.values(stepResult.groups)) gatheredUrls.push(...urls);
+  }
+  if (scrapeResult) {
+    for (const post of scrapeResult.posts) gatheredUrls.push(post.link);
+  }
+  const uniqueGatheredUrls = Array.from(new Set(gatheredUrls));
+
+  const handleAnalyze = async () => {
+    if (uniqueGatheredUrls.length === 0 && !analyzeTopic.trim()) {
+      setAnalyzeStatus('Aggregate, run a curated step, or scrape a site first — or enter a topic.');
+      return;
+    }
+    setAnalyzing(true);
+    setAnalyzeStatus('Seeding reasoning loop and dispatching to Research Scout agent...');
+    setAnalyzeResult(null);
+    try {
+      const response = await fetch(`${apiBase()}/api/v1/research/analyze`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          urls: uniqueGatheredUrls.slice(0, 20),
+          topic: analyzeTopic || null,
+          reasoning_config: reasoningConfig || null,
+        }),
+      });
+      if (response.ok) {
+        const data: AnalyzeResult = await response.json();
+        setAnalyzeResult(data);
+        setAnalyzeStatus(
+          `Task ${data.task_id} dispatched with ${data.branches.length} branch(es). ` +
+            `Watch progress in the Dashboard tab's Agent Orchestrator Visualizer.`
+        );
+      } else {
+        setAnalyzeStatus('Analysis request failed.');
+      }
+    } catch (err) {
+      console.error(err);
+      setAnalyzeStatus('Error starting analysis.');
+    } finally {
+      setAnalyzing(false);
+    }
+  };
+
   const handleScrapeSite = async () => {
     if (!homepageUrl.trim()) {
       setScrapeStatus('Enter a homepage URL.');
@@ -251,6 +319,43 @@ const ResearchAggregator: React.FC<ResearchAggregatorProps> = ({ reasoningConfig
           </span>
         </div>
       )}
+
+      <div className="glass-panel p-6 rounded-xl border border-purple-500/30">
+        <h2 className="text-2xl font-bold mb-2 flex items-center gap-2">
+          <Zap className="w-6 h-6 text-purple-400" />
+          Run AI Analysis (On Command)
+        </h2>
+        <p className="text-sm text-gray-400 mb-4">
+          Seeds the quantum reasoning loop — using the active Circuit Builder config if you've
+          applied one — then dispatches synthesis to the Research Scout agent. Runs only when you
+          trigger it, never automatically. Currently gathered: {uniqueGatheredUrls.length} URL(s)
+          from aggregated/scraped results above.
+        </p>
+        <div className="flex flex-col md:flex-row gap-4">
+          <input
+            type="text"
+            className="input-glass flex-1"
+            placeholder="Optional topic (e.g. 'recent phishing kit trends')"
+            value={analyzeTopic}
+            onChange={(e) => setAnalyzeTopic(e.target.value)}
+          />
+          <button className="btn-primary px-6 py-2 whitespace-nowrap" onClick={handleAnalyze} disabled={analyzing}>
+            {analyzing ? 'Dispatching...' : 'Run AI Analysis'}
+          </button>
+        </div>
+        {analyzeStatus && <p className="text-sm text-gray-300 mt-3">{analyzeStatus}</p>}
+
+        {analyzeResult && (
+          <div className="mt-4 space-y-2">
+            {analyzeResult.branches.map((branch) => (
+              <div key={branch.branch_id} className="bg-black/30 rounded-lg p-3 text-sm flex items-center justify-between">
+                <span className="text-gray-200">{branch.hypothesis}</span>
+                <span className="text-purple-400 font-mono text-xs">{(branch.confidence * 100).toFixed(0)}% confidence</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
 
       <div className="glass-panel p-6 rounded-xl">
         <h2 className="text-2xl font-bold mb-4 flex items-center gap-2">

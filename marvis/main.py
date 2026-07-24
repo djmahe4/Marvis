@@ -92,6 +92,14 @@ class CircuitCompileRequest(BaseModel):
     circuit: list[list[str]]
 
 
+class ResearchAnalyzeRequest(BaseModel):
+    """Input payload for on-command agentic analysis of research sources."""
+
+    urls: list[str] = Field(default_factory=list)
+    topic: str | None = None
+    reasoning_config: dict[str, Any] | None = None
+
+
 class ScrapeSiteRequest(BaseModel):
     """Input payload for the homepage -> latest-posts -> content scraper."""
 
@@ -173,7 +181,15 @@ def _build_orchestrator() -> TaskOrchestrator:
             requests_per_day=500,
         )
     )
-    
+    registry.register(
+        AgentDefinition(
+            name="Research Scout",
+            model="gemini-flash-3.1-lite",
+            capabilities={"research", "search"},
+            requests_per_day=500,
+        )
+    )
+
     primary_key = os.environ.get("GEMINI_API_KEY") or "DUMMY_PRIMARY_KEY"
     secondary_key = os.environ.get("GEMINI_API_KEY_SECONDARY")
     genai_client = GenAIClient(primary_key=primary_key, secondary_key=secondary_key)
@@ -477,6 +493,62 @@ def get_default_research_sources() -> dict[str, list[str]]:
 def search_research_sources(query: str = "") -> list[dict[str, Any]]:
     """Search previously persisted research sources by URL, domain, or keyword."""
     return research_memory.search_sources(query)
+
+
+RESEARCH_ANALYSIS_ANGLES = [
+    "Thematic synthesis of key topics across sources",
+    "Cross-source correlation and notable overlaps",
+    "Emerging or contrarian signals worth flagging",
+]
+
+
+@app.post("/api/v1/research/analyze")
+async def analyze_research(request: ResearchAnalyzeRequest) -> dict[str, Any]:
+    """On-command agentic analysis: seed the quantum reasoning loop from a
+    (optionally circuit-derived) reasoning config, then hand the synthesis
+    off to the Research Scout agent via the task orchestrator. Progress
+    streams over the existing /ws/agents WebSocket."""
+    if not request.urls and not request.topic:
+        raise HTTPException(status_code=400, detail="Provide at least one url or a topic")
+
+    config = request.reasoning_config or circuit_to_reasoning_config(
+        [[], [], []], max_branches=quantum_loop.max_branches
+    )
+    branch_count = config.get("branches", 1)
+    entanglement_strength = config.get("entanglement_strength", 0.1)
+
+    session_id = str(uuid4())
+    prompt = request.topic or "Synthesize the following research sources"
+    candidate_paths = RESEARCH_ANALYSIS_ANGLES[:branch_count]
+    branches = quantum_loop.superposition(prompt, candidate_paths)
+    reasoning_sessions[session_id] = {"step": 1, "branches": branches}
+
+    branches = quantum_loop.entanglement(
+        branches,
+        {"urls": request.urls, "reasoning_config": config},
+        step=2,
+        entanglement_strength=entanglement_strength,
+    )
+    reasoning_sessions[session_id] = {"step": 2, "branches": branches}
+    await ws_hub.broadcast({"type": "superposition", "session_id": session_id})
+
+    angle_summary = "; ".join(b.hypothesis for b in branches)
+    analysis_prompt = (
+        f"Analyze these research sources{f' on {request.topic}' if request.topic else ''}. "
+        f"Consider these analytical angles: {angle_summary}. "
+        f"Sources: {', '.join(request.urls[:20])}"
+    )
+    try:
+        task = orchestrator.submit("research", {"prompt": analysis_prompt})
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    await ws_hub.broadcast({"type": "task_submitted", "task_id": task.task_id})
+
+    return {
+        "session_id": session_id,
+        "task_id": task.task_id,
+        "branches": [asdict(branch) for branch in branches],
+    }
 
 
 @app.post("/api/v1/research/scrape")

@@ -36,6 +36,31 @@ class TestEndpoints(unittest.TestCase):
         history = temporal_system.get_history()
         self.assertEqual(len(history), 1)
 
+    def test_analyze_research_requires_urls_or_topic(self):
+        response = client.post("/api/v1/research/analyze", json={})
+        self.assertEqual(response.status_code, 400)
+
+    @patch("marvis.main.orchestrator.genai_client.generate_content")
+    def test_analyze_research_uses_reasoning_config_branch_count(self, mock_generate_content):
+        mock_generate_content.return_value = MagicMock(text="synthesis")
+
+        response = client.post(
+            "/api/v1/research/analyze",
+            json={
+                "urls": ["https://example.com/a", "https://example.com/b"],
+                "topic": "phishing trends",
+                "reasoning_config": {"branches": 2, "entanglement_strength": 0.4},
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertIn("session_id", data)
+        self.assertIn("task_id", data)
+        self.assertEqual(len(data["branches"]), 2)
+        # Base confidence 0.5 + configured entanglement_strength 0.4
+        for branch in data["branches"]:
+            self.assertAlmostEqual(branch["confidence"], 0.9)
+
     def test_compile_circuit_derives_reasoning_config(self):
         response = client.post(
             "/api/v1/circuit/compile",

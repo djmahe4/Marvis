@@ -130,13 +130,20 @@ class QuantumReasoningLoop:
         return branches
 
     def entanglement(
-        self, branches: list[BranchState], shared_state: dict[str, Any], step: int
+        self,
+        branches: list[BranchState],
+        shared_state: dict[str, Any],
+        step: int,
+        entanglement_strength: float = 0.1,
     ) -> list[BranchState]:
-        """Apply interference-style updates from shared state across branches."""
+        """Apply interference-style updates from shared state across branches.
+
+        `entanglement_strength` scales how much shared context raises branch
+        confidence (e.g. derived from a compiled circuit's CNOT count)."""
         for branch in branches:
             branch.evidence.append(f"entangled:{sorted(shared_state.keys())}")
             if shared_state:
-                branch.confidence = min(1.0, branch.confidence + 0.1)
+                branch.confidence = min(1.0, branch.confidence + entanglement_strength)
         self.memory.snapshot(step=step, branches=branches, entangled_state=shared_state)
         return branches
 

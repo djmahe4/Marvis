@@ -96,3 +96,21 @@ def test_circuit_to_reasoning_config_entanglement_strength_caps_at_one() -> None
     config = circuit_to_reasoning_config(circuit)
 
     assert config["entanglement_strength"] == 1.0
+
+
+def test_entanglement_uses_default_strength_when_unspecified() -> None:
+    loop = QuantumReasoningLoop(memory=QuantumMemory())
+    branches = loop.superposition("prompt", ["a"])
+
+    updated = loop.entanglement(branches, {"shared": True}, step=2)
+
+    assert updated[0].confidence == 0.6
+
+
+def test_entanglement_applies_custom_strength_from_circuit_config() -> None:
+    loop = QuantumReasoningLoop(memory=QuantumMemory())
+    branches = loop.superposition("prompt", ["a"])
+
+    updated = loop.entanglement(branches, {"shared": True}, step=2, entanglement_strength=0.5)
+
+    assert updated[0].confidence == 1.0

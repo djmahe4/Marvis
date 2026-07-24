@@ -350,7 +350,111 @@ Parses a raw unified git diff patch directly, isolating added and removed lines 
 
 ---
 
-## 6. Live WebSockets Connection
+## 6. Research Aggregation & Analysis
+
+### `POST /api/v1/research/aggregate`
+Fetches one or more source-list documents (GitHub blob/tree/raw URLs), extracts every URL referenced in their content, resolves any RSS/Atom feed URLs into their real entries, deduplicates, groups the result by domain, and correlates domains referenced by more than one distinct source list. Pass `use_default: true` to run against the curated cybersecurity blog/RSS source lists instead of custom `list_urls`; add `source_label` to run just one of those curated sources at a time (recommended — running all of them in one call is slow, since it resolves every RSS feed each list references).
+
+* **Request Body**:
+  ```json
+  {
+    "list_urls": ["https://github.com/netbiosX/CyberSec-Blogs/blob/main/Red-Team.md"],
+    "filter_domain": null,
+    "persist": true,
+    "use_default": false,
+    "source_label": null
+  }
+  ```
+* **Response**:
+  ```json
+  {
+    "total": 42,
+    "unique": 38,
+    "groups": { "krebsonsecurity.com": ["https://krebsonsecurity.com/"] },
+    "per_list": { "https://raw.githubusercontent.com/.../Red-Team.md": { "fetched": true, "found": 42 } },
+    "feed_entries": { "https://blog.example.com/feed/": [{ "title": "...", "link": "...", "published": "...", "source_feed": "..." }] },
+    "correlated_domains": { "medium.com": ["netbiosX/CyberSec-Blogs", "lwkb808/allinfosecnews_sources"] }
+  }
+  ```
+
+### `GET /api/v1/research/default-sources`
+Lists the curated default source lists (label -> raw source URLs) available to `use_default`: `netbiosX/CyberSec-Blogs`, `iNadeemDev/cyber-threat-intel-rss-feeds`, `muchdogesec/awesome_threat_intel_blogs`, `mr-r3b00t/cyber_rss`, `lwkb808/allinfosecnews_sources`, `TalEliyahu/awesome-security-newsletters`.
+
+### `GET /api/v1/research/sources`
+Searches previously persisted research sources by URL, domain, or keyword.
+
+* **Parameters**: `query` (optional string)
+
+### `POST /api/v1/research/scrape`
+For sites without an RSS/Atom feed: fetches a homepage, discovers likely post links (filtering out nav/tag/subscribe-style links), then extracts each post's title and text using a readability-style heuristic. Requests to the same domain are throttled (minimum delay between fetches) and `robots.txt` is honored before every fetch.
+
+* **Request Body**:
+  ```json
+  {
+    "homepage_url": "https://blog.example.com/",
+    "post_limit": 5,
+    "persist": false
+  }
+  ```
+* **Response**:
+  ```json
+  {
+    "homepage": "https://blog.example.com/",
+    "posts": [
+      { "title": "Deep Dive Into Lateral Movement", "link": "https://blog.example.com/post-1", "text": "..." }
+    ]
+  }
+  ```
+
+### `POST /api/v1/research/analyze`
+On-command agentic analysis (never automatic): seeds the quantum reasoning loop with a config — either supplied directly or compiled from a Circuit Builder circuit via `/api/v1/circuit/compile` — then dispatches the actual source synthesis to the `Research Scout` agent through the normal task orchestrator (same queueing, rate limiting, and `/ws/agents` broadcast as every other task).
+
+* **Request Body**:
+  ```json
+  {
+    "urls": ["https://example.com/post-1", "https://example.com/post-2"],
+    "topic": "recent phishing kit trends",
+    "reasoning_config": { "branches": 2, "entanglement_strength": 0.25, "invert": false, "reasoning_depth": 1 }
+  }
+  ```
+* **Response**:
+  ```json
+  {
+    "session_id": "b1e2...",
+    "task_id": "7ac1...",
+    "branches": [
+      { "branch_id": "b1", "hypothesis": "Thematic synthesis of key topics across sources", "confidence": 0.75, "evidence": ["entangled:['reasoning_config', 'urls']"] }
+    ]
+  }
+  ```
+
+---
+
+## 7. Circuit Compilation
+
+### `POST /api/v1/circuit/compile`
+Deterministically compiles a placed quantum circuit from the Circuit Builder into a reasoning-loop configuration: no LLM call. `H` gates open superposition branches (capped at the loop's `max_branches`), `CNOT` gates raise `entanglement_strength` (capped at 1.0), any `X` gate sets an `invert` bias flag, and `reasoning_depth` is the longest gate sequence on any single qubit. The resulting config can be passed straight into `/api/v1/research/analyze`.
+
+* **Request Body**:
+  ```json
+  {
+    "circuit": [["H", "H"], ["CNOT"], ["X"]]
+  }
+  ```
+* **Response**:
+  ```json
+  {
+    "branches": 2,
+    "entanglement_strength": 0.25,
+    "invert": true,
+    "reasoning_depth": 2,
+    "gate_counts": { "H": 2, "CNOT": 1, "X": 1 }
+  }
+  ```
+
+---
+
+## 8. Live WebSockets Connection
 
 ### `WS /ws/agents`
 Initiate a WebSocket handshake to stream system and agent loop event changes.

@@ -80,15 +80,69 @@ graph TD
     Registry -->|reasoning, code, quantum| Agent1["Quantum Researcher (gemma-4-31b-it)"]
     Registry -->|security, cve, ctf| Agent2["Security Analyst (gemma-4-27b-a4b)"]
     Registry -->|search, terminology, wiki| Agent3["Knowledge Curator (gemini-flash-3.1-lite)"]
+    Registry -->|research, search| Agent4["Research Scout (gemini-flash-3.1-lite)"]
     
     Agent1 -->|Limit: 1500 RPD| GenAI["GenAIClient"]
     Agent2 -->|Limit: 1500 RPD| GenAI
     Agent3 -->|Limit: 500 RPD| GenAI
+    Agent4 -->|Limit: 500 RPD| GenAI
 ```
 
 ---
 
-## 4. Quantum-Inspired Concepts in LLM Workflows
+## 4. Circuit Builder → Reasoning Loop Configuration
+
+The Circuit Builder does not run a real quantum simulation — it deterministically **compiles** the placed gates into parameters for the Quantum-Inspired Reasoning Loop above (§1). This is a pure mapping, no LLM call involved.
+
+```mermaid
+graph TD
+    Circuit["Placed Circuit (gates per qubit row)"] --> Compile["POST /api/v1/circuit/compile"]
+    Compile -->|count of H gates, capped at max_branches| Branches["branches"]
+    Compile -->|count of CNOT gates, capped at 1.0| Entanglement["entanglement_strength"]
+    Compile -->|any X gate present| Invert["invert bias flag"]
+    Compile -->|longest per-qubit gate chain| Depth["reasoning_depth"]
+    
+    Branches --> Config[Reasoning Config]
+    Entanglement --> Config
+    Invert --> Config
+    Depth --> Config
+    
+    Config -->|"Apply as Reasoning Config" in UI| Analyze["POST /api/v1/research/analyze"]
+    Analyze -->|branches seeds| Superposition["quantum_loop.superposition()"]
+    Analyze -->|entanglement_strength scales confidence bump| EntanglementPhase["quantum_loop.entanglement()"]
+    Analyze -->|submits research-capability task| Orchestrator["Task Orchestrator (§2, unchanged)"]
+```
+
+Important distinction: this only customizes the **Reasoning Loop's** parameters (branch breadth, cross-branch confidence coupling) for one research-analysis run. It does **not** change the **Active Agent Orchestration Loop's** mechanics (§2) — capability routing, `max_parallel`, RPM/RPD limits, and key rotation all behave identically regardless of the circuit.
+
+---
+
+## 5. Research Aggregation Pipeline (separate from the two core loops)
+
+Source discovery/aggregation is a standalone deterministic pipeline, not part of the quantum reasoning or orchestration loops — it only feeds *inputs* (URLs/topics) into `/api/v1/research/analyze` above.
+
+```mermaid
+graph TD
+    Lists["Source Lists (GitHub blob/tree/raw, curated or custom)"] --> Extract[Extract every URL via regex]
+    Extract --> FeedCheck{Looks like an RSS/Atom feed?}
+    FeedCheck -->|Yes| FeedParse["Resolve via feedparser into entries"]
+    FeedCheck -->|No| Domain[Group by domain]
+    FeedParse --> Domain
+    Domain --> Correlate["Correlate domains across labeled lists"]
+    Correlate --> Persist[(ResearchMemory SQLite index)]
+    
+    Homepage["Homepage URL (no feed)"] --> Discover["Discover post links"]
+    Discover --> RobotsCheck{robots.txt allows?}
+    RobotsCheck -->|Yes| Throttle["Per-domain throttle"] --> ScrapeExtract["Extract title/text"]
+    RobotsCheck -->|No| Skip[Skip]
+    ScrapeExtract --> Persist
+    
+    Persist -->|gathered URLs + topic| Analyze["POST /api/v1/research/analyze (on command only)"]
+```
+
+---
+
+## 6. Quantum-Inspired Concepts in LLM Workflows
 
 Rather than abstract quantum physics definitions, here is what these concepts do in practice during LLM reasoning workflows, along with an example.
 
