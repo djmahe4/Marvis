@@ -8,8 +8,17 @@ import { LayoutDashboard, BookOpen, Cpu, Telescope } from 'lucide-react';
 
 type Tab = 'dashboard' | 'wiki' | 'circuit' | 'research';
 
+export interface ReasoningConfig {
+  branches: number;
+  entanglement_strength: number;
+  invert: boolean;
+  reasoning_depth: number;
+  gate_counts: { H: number; CNOT: number; X: number };
+}
+
 const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<Tab>('dashboard');
+  const [reasoningConfig, setReasoningConfig] = useState<ReasoningConfig | null>(null);
 
   return (
     <div className="flex h-screen overflow-hidden">
@@ -101,12 +110,15 @@ const App: React.FC = () => {
 
           {activeTab === 'circuit' && (
             <div className="max-w-3xl">
-              <QuantumCircuitVisualizer />
+              <QuantumCircuitVisualizer
+                reasoningConfig={reasoningConfig}
+                onApplyReasoningConfig={setReasoningConfig}
+              />
             </div>
           )}
 
           {activeTab === 'research' && (
-            <ResearchAggregator />
+            <ResearchAggregator reasoningConfig={reasoningConfig} />
           )}
         </div>
       </main>

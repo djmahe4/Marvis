@@ -36,6 +36,47 @@ class TestEndpoints(unittest.TestCase):
         history = temporal_system.get_history()
         self.assertEqual(len(history), 1)
 
+    def test_compile_circuit_derives_reasoning_config(self):
+        response = client.post(
+            "/api/v1/circuit/compile",
+            json={"circuit": [["H"], ["CNOT"], ["X"]]},
+        )
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["branches"], 1)
+        self.assertEqual(data["entanglement_strength"], 0.25)
+        self.assertTrue(data["invert"])
+        self.assertEqual(data["reasoning_depth"], 1)
+
+    def test_research_default_sources_includes_newsletters_repo(self):
+        response = client.get("/api/v1/research/default-sources")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("TalEliyahu/awesome-security-newsletters", response.json())
+
+    def test_research_aggregate_rejects_unknown_source_label(self):
+        response = client.post(
+            "/api/v1/research/aggregate",
+            json={"use_default": True, "source_label": "not-a-real-list"},
+        )
+        self.assertEqual(response.status_code, 400)
+
+    @patch("marvis.knowledge.research.httpx.get")
+    def test_research_aggregate_runs_single_labeled_source_only(self, mock_get):
+        mock_response = MagicMock()
+        mock_response.status_code = 200
+        mock_response.text = "https://example-blog.test/post-1\n"
+        mock_get.return_value = mock_response
+
+        response = client.post(
+            "/api/v1/research/aggregate",
+            json={"use_default": True, "source_label": "mr-r3b00t/cyber_rss", "persist": False},
+        )
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertIn("example-blog.test", data["groups"])
+        # Only the one requested list's raw file should have been fetched, not all six.
+        self.assertEqual(mock_get.call_count, 1)
+
     @patch("marvis.knowledge.cve.httpx.get")
     def test_get_cve(self, mock_get):
         mock_resp = MagicMock()

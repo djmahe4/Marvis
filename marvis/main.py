@@ -26,6 +26,7 @@ from marvis.quantum.reasoning import (
     MeasurementDecision,
     QuantumMemory,
     QuantumReasoningLoop,
+    circuit_to_reasoning_config,
 )
 from marvis.genai_client import GenAIClient
 
@@ -85,6 +86,12 @@ class DiffParseRequest(BaseModel):
     raw_diff: str
 
 
+class CircuitCompileRequest(BaseModel):
+    """Input payload for compiling a placed circuit into a reasoning-loop config."""
+
+    circuit: list[list[str]]
+
+
 class ScrapeSiteRequest(BaseModel):
     """Input payload for the homepage -> latest-posts -> content scraper."""
 
@@ -100,6 +107,7 @@ class ResearchAggregateRequest(BaseModel):
     filter_domain: str | None = None
     persist: bool = False
     use_default: bool = False
+    source_label: str | None = None
 
 
 class WebSocketHub:
@@ -271,6 +279,13 @@ async def collapse_measurement(
     return {"branch": asdict(collapsed)}
 
 
+@app.post("/api/v1/circuit/compile")
+def compile_circuit(request: CircuitCompileRequest) -> dict[str, Any]:
+    """Derive a reasoning-loop configuration (branch count, entanglement
+    strength, depth) from a placed quantum circuit. Deterministic — no LLM call."""
+    return circuit_to_reasoning_config(request.circuit, max_branches=quantum_loop.max_branches)
+
+
 @app.post("/api/v1/tasks")
 async def create_task(request: TaskRequest) -> dict[str, Any]:
     """Queue a task for capability-matched agent execution."""
@@ -417,11 +432,23 @@ def aggregate_research(request: ResearchAggregateRequest) -> dict[str, Any]:
     set into the searchable index. Pass `use_default: true` to run the curated
     pipeline over the built-in cybersecurity blog/RSS source lists."""
     if request.use_default:
-        source_list_label = "default_pipeline"
-        try:
-            result = research_aggregator.run_default_pipeline(request.filter_domain)
-        except Exception as e:
-            raise HTTPException(status_code=500, detail=str(e))
+        if request.source_label:
+            if request.source_label not in DEFAULT_SOURCE_LISTS:
+                raise HTTPException(status_code=400, detail=f"Unknown source_label: {request.source_label}")
+            source_list_label = request.source_label
+            try:
+                result = research_aggregator.aggregate(
+                    {request.source_label: DEFAULT_SOURCE_LISTS[request.source_label]},
+                    request.filter_domain,
+                )
+            except Exception as e:
+                raise HTTPException(status_code=500, detail=str(e))
+        else:
+            source_list_label = "default_pipeline"
+            try:
+                result = research_aggregator.run_default_pipeline(request.filter_domain)
+            except Exception as e:
+                raise HTTPException(status_code=500, detail=str(e))
     else:
         if not request.list_urls:
             raise HTTPException(status_code=400, detail="list_urls is required")

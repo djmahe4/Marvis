@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Telescope, Layers, Search, Rss, Link2, Sparkles, Globe } from 'lucide-react';
+import { Telescope, Layers, Search, Rss, Link2, Sparkles, Globe, Zap } from 'lucide-react';
+import type { ReasoningConfig } from '../App';
 
 interface FeedEntry {
   title: string;
@@ -41,7 +42,11 @@ const apiBase = () => {
   return `${window.location.protocol}//${host}`;
 };
 
-const ResearchAggregator: React.FC = () => {
+interface ResearchAggregatorProps {
+  reasoningConfig?: ReasoningConfig | null;
+}
+
+const ResearchAggregator: React.FC<ResearchAggregatorProps> = ({ reasoningConfig }) => {
   const [listUrls, setListUrls] = useState('');
   const [filterDomain, setFilterDomain] = useState('');
   const [persist, setPersist] = useState(true);
@@ -52,6 +57,13 @@ const ResearchAggregator: React.FC = () => {
   const [sourceQuery, setSourceQuery] = useState('');
   const [sources, setSources] = useState<SourceRecord[] | null>(null);
   const [searching, setSearching] = useState(false);
+
+  const [defaultLabels, setDefaultLabels] = useState<string[] | null>(null);
+  const [pendingLabel, setPendingLabel] = useState('');
+  const [stepResults, setStepResults] = useState<Record<string, AggregateResult>>({});
+  const [stepOrder, setStepOrder] = useState<string[]>([]);
+  const [runningLabel, setRunningLabel] = useState<string | null>(null);
+  const [stepStatus, setStepStatus] = useState('');
 
   const [homepageUrl, setHomepageUrl] = useState('');
   const [postLimit, setPostLimit] = useState(5);
@@ -103,12 +115,80 @@ const ResearchAggregator: React.FC = () => {
     );
   };
 
-  const handleRunDefaultPipeline = async () => {
-    await runAggregate(
-      { use_default: true, filter_domain: filterDomain || null, persist },
-      'Running curated pipeline (CyberSec-Blogs, cyber-threat-intel-rss-feeds, awesome_threat_intel_blogs, cyber_rss, allinfosecnews_sources)...'
-    );
+  const handleLoadDefaultLabels = async () => {
+    setStepStatus('Loading curated source list...');
+    try {
+      const response = await fetch(`${apiBase()}/api/v1/research/default-sources`);
+      if (response.ok) {
+        const data: Record<string, string[]> = await response.json();
+        const labels = Object.keys(data);
+        setDefaultLabels(labels);
+        setPendingLabel(labels[0] ?? '');
+        setStepStatus(`Loaded ${labels.length} curated sources. Pick one to run.`);
+      } else {
+        setStepStatus('Failed to load curated sources.');
+      }
+    } catch (err) {
+      console.error(err);
+      setStepStatus('Error loading curated sources.');
+    }
   };
+
+  const handleRunPendingLabel = async () => {
+    if (!pendingLabel) return;
+    setRunningLabel(pendingLabel);
+    setStepStatus(`Running ${pendingLabel}...`);
+    try {
+      const response = await fetch(`${apiBase()}/api/v1/research/aggregate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          use_default: true,
+          source_label: pendingLabel,
+          filter_domain: filterDomain || null,
+          persist,
+        }),
+      });
+      if (response.ok) {
+        const data: AggregateResult = await response.json();
+        const finishedLabel = pendingLabel;
+        setStepResults((prev) => ({ ...prev, [finishedLabel]: data }));
+        setStepOrder((prev) => [...prev, finishedLabel]);
+        setStepStatus(
+          `${finishedLabel}: ${data.unique} unique URLs across ${Object.keys(data.groups).length} domains. ` +
+            `Review below, then pick the next source when ready.`
+        );
+        const remaining = (defaultLabels ?? []).filter(
+          (l) => l !== finishedLabel && !stepOrder.includes(l)
+        );
+        setPendingLabel(remaining[0] ?? '');
+      } else {
+        setStepStatus(`Failed to run ${pendingLabel}.`);
+      }
+    } catch (err) {
+      console.error(err);
+      setStepStatus(`Error running ${pendingLabel}.`);
+    } finally {
+      setRunningLabel(null);
+    }
+  };
+
+  // Cumulative cross-referencing across whichever steps have been run so far.
+  const cumulativeDomainLabels: Record<string, string[]> = {};
+  for (const [label, stepResult] of Object.entries(stepResults)) {
+    for (const domain of Object.keys(stepResult.groups)) {
+      if (!cumulativeDomainLabels[domain]) cumulativeDomainLabels[domain] = [];
+      cumulativeDomainLabels[domain].push(label);
+    }
+  }
+  const cumulativeCorrelated = Object.fromEntries(
+    Object.entries(cumulativeDomainLabels).filter(([, labels]) => labels.length > 1)
+  );
+  const cumulativeFeedEntries: Record<string, FeedEntry[]> = {};
+  for (const stepResult of Object.values(stepResults)) {
+    Object.assign(cumulativeFeedEntries, stepResult.feed_entries);
+  }
+  const remainingLabels = (defaultLabels ?? []).filter((l) => !stepOrder.includes(l));
 
   const handleScrapeSite = async () => {
     if (!homepageUrl.trim()) {
@@ -161,6 +241,17 @@ const ResearchAggregator: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {reasoningConfig && (
+        <div className="glass-panel p-4 rounded-xl border border-purple-500/30 flex items-center gap-3 text-sm">
+          <Zap className="w-5 h-5 text-purple-400 shrink-0" />
+          <span className="text-gray-300">
+            Reasoning config from Circuit Builder active: {reasoningConfig.branches} branches,{' '}
+            {(reasoningConfig.entanglement_strength * 100).toFixed(0)}% entanglement, depth {reasoningConfig.reasoning_depth}
+            {reasoningConfig.invert ? ', inverted bias' : ''}.
+          </span>
+        </div>
+      )}
+
       <div className="glass-panel p-6 rounded-xl">
         <h2 className="text-2xl font-bold mb-4 flex items-center gap-2">
           <Telescope className="w-6 h-6 text-teal-400" />
@@ -196,27 +287,165 @@ const ResearchAggregator: React.FC = () => {
             <label htmlFor="persist">Persist to index</label>
           </div>
         </div>
-        <div className="flex flex-col md:flex-row items-start md:items-center justify-between mt-4 gap-3">
-          <div className="flex gap-3">
-            <button className="btn-primary px-6 py-2" onClick={handleAggregate} disabled={loading}>
-              {loading ? 'Aggregating...' : 'Aggregate'}
-            </button>
-            <button
-              className="btn-glass px-6 py-2 border-teal-500/50 text-teal-400 hover:bg-teal-500/10 flex items-center gap-2"
-              onClick={handleRunDefaultPipeline}
-              disabled={loading}
-            >
-              <Sparkles className="w-4 h-4" /> Run Curated Pipeline
-            </button>
-          </div>
+        <div className="flex items-center justify-between mt-4">
+          <button className="btn-primary px-6 py-2" onClick={handleAggregate} disabled={loading}>
+            {loading ? 'Aggregating...' : 'Aggregate'}
+          </button>
           {statusMessage && <span className="text-sm text-gray-300">{statusMessage}</span>}
         </div>
-        <p className="text-xs text-gray-500 mt-2">
-          Curated Pipeline runs netbiosX/CyberSec-Blogs, iNadeemDev/cyber-threat-intel-rss-feeds,
-          muchdogesec/awesome_threat_intel_blogs, mr-r3b00t/cyber_rss, and lwkb808/allinfosecnews_sources
-          by default, resolving any RSS/Atom feeds it finds and correlating domains seen across multiple lists.
-        </p>
       </div>
+
+      <div className="glass-panel p-6 rounded-xl border border-teal-500/30">
+        <h2 className="text-2xl font-bold mb-2 flex items-center gap-2">
+          <Sparkles className="w-6 h-6 text-teal-400" />
+          Curated Pipeline — Step Through
+        </h2>
+        <p className="text-sm text-gray-400 mb-4">
+          Runs one curated source at a time (fetching all six in one shot is slow and hard to
+          review). Pick a source, run it, look over the results, then choose the next one when
+          you're ready.
+        </p>
+
+        {!defaultLabels && (
+          <button className="btn-glass px-6 py-2 border-teal-500/50 text-teal-400" onClick={handleLoadDefaultLabels}>
+            Load Curated Sources
+          </button>
+        )}
+
+        {defaultLabels && (
+          <div className="flex flex-col md:flex-row gap-3 items-start md:items-center">
+            <select
+              className="input-glass flex-1"
+              value={pendingLabel}
+              onChange={(e) => setPendingLabel(e.target.value)}
+              disabled={remainingLabels.length === 0}
+            >
+              {remainingLabels.length === 0 && <option value="">All sources completed</option>}
+              {remainingLabels.map((label) => (
+                <option key={label} value={label}>{label}</option>
+              ))}
+            </select>
+            <button
+              className="btn-primary px-6 py-2 whitespace-nowrap"
+              onClick={handleRunPendingLabel}
+              disabled={!pendingLabel || runningLabel !== null}
+            >
+              {runningLabel ? `Running ${runningLabel}...` : 'Run Selected Source'}
+            </button>
+          </div>
+        )}
+
+        {stepStatus && <p className="text-sm text-gray-300 mt-3">{stepStatus}</p>}
+
+        {stepOrder.length > 0 && (
+          <div className="flex flex-wrap gap-2 mt-4">
+            {stepOrder.map((label) => (
+              <span key={label} className="text-xs px-2 py-1 rounded-full bg-teal-500/20 text-teal-300 border border-teal-500/30">
+                ✓ {label} ({stepResults[label]?.unique ?? 0})
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {stepOrder.length > 0 && (
+        <div className="glass-panel p-6 rounded-xl border border-teal-500/30">
+          <h2 className="text-2xl font-bold mb-4 flex items-center gap-2">
+            <Layers className="w-6 h-6 text-teal-400" />
+            Step Results
+          </h2>
+          <div className="space-y-3 max-h-96 overflow-y-auto pr-2">
+            {stepOrder.map((label) => {
+              const stepResult = stepResults[label];
+              return (
+                <details key={label} className="bg-black/30 rounded-lg p-3">
+                  <summary className="cursor-pointer font-medium text-gray-200 flex items-center justify-between">
+                    <span>{label}</span>
+                    <span className="text-teal-400 font-mono text-sm">
+                      {stepResult.unique} unique / {Object.keys(stepResult.groups).length} domains
+                    </span>
+                  </summary>
+                  <div className="mt-2 space-y-2">
+                    {Object.entries(stepResult.groups)
+                      .sort((a, b) => b[1].length - a[1].length)
+                      .map(([domain, urls]) => (
+                        <details key={domain} className="bg-black/20 rounded p-2 ml-2">
+                          <summary className="cursor-pointer text-sm text-gray-300 flex items-center justify-between">
+                            <span>{domain || '(unknown domain)'}</span>
+                            <span className="text-teal-400 font-mono text-xs">{urls.length}</span>
+                          </summary>
+                          <ul className="mt-1 space-y-1 text-xs text-gray-500 font-mono break-all">
+                            {urls.map((url) => (
+                              <li key={url}>{url}</li>
+                            ))}
+                          </ul>
+                        </details>
+                      ))}
+                  </div>
+                </details>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {Object.keys(cumulativeCorrelated).length > 0 && (
+        <div className="glass-panel p-6 rounded-xl border border-amber-500/30">
+          <h2 className="text-2xl font-bold mb-4 flex items-center gap-2">
+            <Link2 className="w-6 h-6 text-amber-400" />
+            Cross-Referenced Domains (across completed steps)
+          </h2>
+          <p className="text-sm text-gray-400 mb-4">
+            Domains that showed up in more than one of the curated sources you've run so far.
+          </p>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {Object.entries(cumulativeCorrelated)
+              .sort((a, b) => b[1].length - a[1].length)
+              .map(([domain, labels]) => (
+                <div key={domain} className="bg-black/30 rounded-lg p-3 text-sm">
+                  <div className="font-medium text-gray-200">{domain}</div>
+                  <div className="text-xs text-gray-500 mt-1">{labels.join(' · ')}</div>
+                </div>
+              ))}
+          </div>
+        </div>
+      )}
+
+      {Object.keys(cumulativeFeedEntries).length > 0 && (
+        <div className="glass-panel p-6 rounded-xl border border-purple-500/30">
+          <h2 className="text-2xl font-bold mb-4 flex items-center gap-2">
+            <Rss className="w-6 h-6 text-purple-400" />
+            Resolved RSS/Atom Entries
+          </h2>
+          <div className="space-y-3 max-h-96 overflow-y-auto pr-2">
+            {Object.entries(cumulativeFeedEntries).map(([feedUrl, entries]) => (
+              <details key={feedUrl} className="bg-black/30 rounded-lg p-3">
+                <summary className="cursor-pointer font-medium text-gray-200 flex items-center justify-between">
+                  <span className="truncate mr-4 font-mono text-xs">{feedUrl}</span>
+                  <span className="text-purple-400 font-mono text-sm">{entries.length}</span>
+                </summary>
+                <ul className="mt-2 space-y-2 text-xs">
+                  {entries.map((entry) => (
+                    <li key={entry.link} className="text-gray-300">
+                      <a
+                        href={entry.link}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="hover:text-purple-300 underline decoration-dotted"
+                      >
+                        {entry.title || entry.link}
+                      </a>
+                      {entry.published && (
+                        <span className="text-gray-500 ml-2">{entry.published}</span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            ))}
+          </div>
+        </div>
+      )}
 
       {result && (
         <div className="glass-panel p-6 rounded-xl border border-teal-500/30">

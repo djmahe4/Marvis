@@ -78,6 +78,35 @@ class QuantumMemory:
         raise ValueError(f"Unknown step: {step}")
 
 
+def circuit_to_reasoning_config(circuit: list[list[str]], max_branches: int = 3) -> dict[str, Any]:
+    """Derive a QLChain-style reasoning-loop configuration from a placed
+    quantum circuit (one gate list per qubit row from the Circuit Builder).
+
+    - `H` gates open new superposition branches (candidate hypothesis paths).
+    - `CNOT` gates couple branches together, raising entanglement strength.
+    - `X` gates flag a contrarian/inverted bias on the reasoning branches.
+    - `reasoning_depth` is the longest gate sequence on any single qubit.
+    """
+    gate_counts = {"H": 0, "CNOT": 0, "X": 0}
+    for qubit_gates in circuit:
+        for gate in qubit_gates:
+            if gate in gate_counts:
+                gate_counts[gate] += 1
+
+    branches = min(max(gate_counts["H"], 1), max_branches)
+    entanglement_strength = min(1.0, gate_counts["CNOT"] * 0.25)
+    invert = gate_counts["X"] > 0
+    reasoning_depth = max((len(qubit_gates) for qubit_gates in circuit), default=0)
+
+    return {
+        "branches": branches,
+        "entanglement_strength": entanglement_strength,
+        "invert": invert,
+        "reasoning_depth": reasoning_depth,
+        "gate_counts": gate_counts,
+    }
+
+
 class QuantumReasoningLoop:
     """Implements superposition, entanglement, and measurement phases."""
 

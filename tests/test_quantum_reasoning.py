@@ -2,6 +2,7 @@ from marvis.quantum.reasoning import (
     MeasurementDecision,
     QuantumMemory,
     QuantumReasoningLoop,
+    circuit_to_reasoning_config,
 )
 
 
@@ -51,3 +52,47 @@ def test_quantum_memory_rewind_truncates_future() -> None:
 
     assert rewound.step == 2
     assert len(memory.timeline) == 2
+
+
+def test_circuit_to_reasoning_config_empty_circuit_defaults_to_one_branch() -> None:
+    config = circuit_to_reasoning_config([[], [], []])
+
+    assert config["branches"] == 1
+    assert config["entanglement_strength"] == 0.0
+    assert config["invert"] is False
+    assert config["reasoning_depth"] == 0
+
+
+def test_circuit_to_reasoning_config_h_gates_open_branches_capped_at_max() -> None:
+    circuit = [["H"], ["H"], ["H", "H"]]
+
+    config = circuit_to_reasoning_config(circuit, max_branches=3)
+
+    assert config["branches"] == 3
+    assert config["gate_counts"]["H"] == 4
+    assert config["reasoning_depth"] == 2
+
+
+def test_circuit_to_reasoning_config_cnot_raises_entanglement_strength() -> None:
+    circuit = [["H"], ["CNOT", "CNOT"], []]
+
+    config = circuit_to_reasoning_config(circuit)
+
+    assert config["entanglement_strength"] == 0.5
+    assert config["gate_counts"]["CNOT"] == 2
+
+
+def test_circuit_to_reasoning_config_x_gate_sets_invert_flag() -> None:
+    circuit = [["H"], [], ["X"]]
+
+    config = circuit_to_reasoning_config(circuit)
+
+    assert config["invert"] is True
+
+
+def test_circuit_to_reasoning_config_entanglement_strength_caps_at_one() -> None:
+    circuit = [["CNOT"] * 10]
+
+    config = circuit_to_reasoning_config(circuit)
+
+    assert config["entanglement_strength"] == 1.0

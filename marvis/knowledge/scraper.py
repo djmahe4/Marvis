@@ -73,6 +73,12 @@ class SiteScraper:
             return True
 
     def _fetch_html(self, url: str) -> str | None:
+        parsed_url = urlparse(url)
+        is_medium = 'medium.com' in parsed_url.netloc
+
+        if is_medium:
+            # Use the Freedium mirror
+            url = f"https://freedium-mirror.cfd/{url}"
         domain = self._domain(url)
         if not self._allowed_by_robots(url):
             logging.warning(f"Skipping {url}: disallowed by robots.txt")

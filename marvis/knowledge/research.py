@@ -40,6 +40,9 @@ DEFAULT_SOURCE_LISTS: dict[str, list[str]] = {
     "lwkb808/allinfosecnews_sources": [
         "https://raw.githubusercontent.com/lwkb808/allinfosecnews_sources/main/README.md",
     ],
+    "TalEliyahu/awesome-security-newsletters": [
+        "https://raw.githubusercontent.com/TalEliyahu/awesome-security-newsletters/main/README.md",
+    ],
 }
 
 

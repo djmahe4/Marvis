@@ -113,7 +113,7 @@ class TestBlogResearchAggregator(unittest.TestCase):
         )
         self.assertNotIn("only-in-b.example", result["correlated_domains"])
 
-    def test_default_source_lists_cover_all_five_curated_repos(self):
+    def test_default_source_lists_cover_all_curated_repos(self):
         self.assertEqual(
             set(DEFAULT_SOURCE_LISTS.keys()),
             {
@@ -122,6 +122,7 @@ class TestBlogResearchAggregator(unittest.TestCase):
                 "muchdogesec/awesome_threat_intel_blogs",
                 "mr-r3b00t/cyber_rss",
                 "lwkb808/allinfosecnews_sources",
+                "TalEliyahu/awesome-security-newsletters",
             },
         )
         for urls in DEFAULT_SOURCE_LISTS.values():
