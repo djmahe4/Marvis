@@ -15,6 +15,7 @@ downloads/
 eggs/
 .eggs/
 lib/
+!frontend/src/lib/
 lib64/
 parts/
 sdist/
@@ -218,3 +219,5 @@ __marimo__/
 .streamlit/secrets.toml
 
 cve_memory.db
+tests/*.db
+docs/

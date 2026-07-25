@@ -1,16 +1,12 @@
 import React, { useState } from 'react';
 import { Settings, Play, RefreshCcw, Zap } from 'lucide-react';
 import type { ReasoningConfig } from '../App';
+import { apiBase } from '../lib/api';
 
 interface QuantumCircuitVisualizerProps {
   reasoningConfig: ReasoningConfig | null;
   onApplyReasoningConfig: (config: ReasoningConfig) => void;
 }
-
-const apiBase = () => {
-  const host = window.location.hostname ? `${window.location.hostname}:8000` : 'localhost:8000';
-  return `${window.location.protocol}//${host}`;
-};
 
 const QuantumCircuitVisualizer: React.FC<QuantumCircuitVisualizerProps> = ({
   reasoningConfig,

@@ -40,8 +40,9 @@ class MeasurementDecision:
 class QuantumMemory:
     """Stores reversible timeline snapshots and supports rewinding."""
 
-    def __init__(self) -> None:
+    def __init__(self, store: Any | None = None) -> None:
         self._timeline: list[ReasoningSnapshot] = []
+        self._store = store
 
     @property
     def timeline(self) -> list[ReasoningSnapshot]:
@@ -61,6 +62,8 @@ class QuantumMemory:
             entangled_state=deepcopy(entangled_state),
         )
         self._timeline.append(snap)
+        if self._store is not None:
+            self._store.append_snapshot(snap)
         return snap
 
     def latest(self) -> ReasoningSnapshot | None:
@@ -74,6 +77,8 @@ class QuantumMemory:
         for index, snapshot in enumerate(self._timeline):
             if snapshot.step == step:
                 self._timeline = self._timeline[: index + 1]
+                if self._store is not None:
+                    self._store.truncate_after_step(step)
                 return snapshot
         raise ValueError(f"Unknown step: {step}")
 

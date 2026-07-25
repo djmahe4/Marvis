@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Search, Plus, Shield, Clock } from 'lucide-react';
+import { apiBase } from '../lib/api';
 
 const WikiSearch: React.FC = () => {
   const [groverEnabled, setGroverEnabled] = useState(false);
@@ -18,9 +19,7 @@ const WikiSearch: React.FC = () => {
     setSubmitting(true);
     setStatusMessage('Submitting...');
     try {
-      const host = window.location.hostname ? `${window.location.hostname}:8000` : 'localhost:8000';
-      const apiBase = `${window.location.protocol}//${host}`;
-      const response = await fetch(`${apiBase}/api/v1/wiki`, {
+      const response = await fetch(`${apiBase()}/api/v1/wiki`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ title, content, links: [] })

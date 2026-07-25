@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
-import { Telescope, Layers, Search, Rss, Link2, Sparkles, Globe, Zap } from 'lucide-react';
-import type { ReasoningConfig } from '../App';
+import React, { useState, useEffect, useRef } from 'react';
+import { Telescope, Layers, Search, Rss, Link2, Sparkles, Globe, Zap, Save, FolderOpen, Plus, Trash2 } from 'lucide-react';
+import type { ReasoningConfig, ResearchSession, ResearchCluster } from '../App';
+import { apiBase } from '../lib/api';
+import ClusterBoard from './ClusterBoard';
 
 interface FeedEntry {
   title: string;
@@ -50,16 +52,28 @@ interface AnalyzeResult {
   branches: AnalyzeBranch[];
 }
 
-const apiBase = () => {
-  const host = window.location.hostname ? `${window.location.hostname}:8000` : 'localhost:8000';
-  return `${window.location.protocol}//${host}`;
-};
+interface SessionSummary {
+  session_id: string;
+  name: string;
+  step_count: number;
+  cluster_count: number;
+  created_at: string;
+  updated_at: string;
+}
 
 interface ResearchAggregatorProps {
   reasoningConfig?: ReasoningConfig | null;
+  activeSessionId?: string | null;
+  onSessionChange?: (sessionId: string | null) => void;
+  onRestoreReasoningConfig?: (config: ReasoningConfig) => void;
 }
 
-const ResearchAggregator: React.FC<ResearchAggregatorProps> = ({ reasoningConfig }) => {
+const ResearchAggregator: React.FC<ResearchAggregatorProps> = ({
+  reasoningConfig,
+  activeSessionId = null,
+  onSessionChange,
+  onRestoreReasoningConfig,
+}) => {
   const [listUrls, setListUrls] = useState('');
   const [filterDomain, setFilterDomain] = useState('');
   const [persist, setPersist] = useState(true);
@@ -87,7 +101,20 @@ const ResearchAggregator: React.FC<ResearchAggregatorProps> = ({ reasoningConfig
   const [postLimit, setPostLimit] = useState(5);
   const [scraping, setScraping] = useState(false);
   const [scrapeStatus, setScrapeStatus] = useState('');
-  const [scrapeResult, setScrapeResult] = useState<ScrapeResult | null>(null);
+  // Keyed by homepage URL so multiple scrapes survive a session save; the
+  // most recently scraped homepage is shown as "the" scrape result, keeping
+  // the existing single-result display mostly unchanged.
+  const [scrapeResults, setScrapeResults] = useState<Record<string, ScrapeResult>>({});
+  const [lastScrapeKey, setLastScrapeKey] = useState<string | null>(null);
+  const scrapeResult = lastScrapeKey ? scrapeResults[lastScrapeKey] ?? null : null;
+
+  const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const [sessionName, setSessionName] = useState('');
+  const [sessionStatus, setSessionStatus] = useState('');
+  const [clusters, setClusters] = useState<ResearchCluster[]>([]);
+  const [savingSession, setSavingSession] = useState(false);
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
+  const skipNextAutosave = useRef(false);
 
   const runAggregate = async (body: Record<string, unknown>, pendingMessage: string) => {
     setLoading(true);
@@ -154,38 +181,45 @@ const ResearchAggregator: React.FC<ResearchAggregatorProps> = ({ reasoningConfig
 
   const handleRunPendingLabel = async () => {
     if (!pendingLabel) return;
-    setRunningLabel(pendingLabel);
-    setStepStatus(`Running ${pendingLabel}...`);
+    const finishedLabel = pendingLabel;
+    setRunningLabel(finishedLabel);
+    setStepStatus(`Running ${finishedLabel}...`);
     try {
       const response = await fetch(`${apiBase()}/api/v1/research/aggregate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           use_default: true,
-          source_label: pendingLabel,
+          source_label: finishedLabel,
           filter_domain: filterDomain || null,
           persist,
+          session_id: activeSessionId,
         }),
       });
       if (response.ok) {
         const data: AggregateResult = await response.json();
-        const finishedLabel = pendingLabel;
         setStepResults((prev) => ({ ...prev, [finishedLabel]: data }));
-        setStepOrder((prev) => [...prev, finishedLabel]);
         setStepStatus(
           `${finishedLabel}: ${data.unique} unique URLs across ${Object.keys(data.groups).length} domains. ` +
             `Review below, then pick the next source when ready.`
         );
-        const remaining = (defaultLabels ?? []).filter(
-          (l) => l !== finishedLabel && !stepOrder.includes(l)
-        );
-        setPendingLabel(remaining[0] ?? '');
+        // Fixed a pre-existing bug: this used to derive the next pendingLabel
+        // from the stale `stepOrder` closure (captured before this render's
+        // update), so it could offer the label just completed. Doing the
+        // append and the pendingLabel derivation together, inside the
+        // functional updater, guarantees they see the same up-to-date order.
+        setStepOrder((currentOrder) => {
+          const nextOrder = currentOrder.includes(finishedLabel) ? currentOrder : [...currentOrder, finishedLabel];
+          const remaining = (defaultLabels ?? []).filter((l) => !nextOrder.includes(l));
+          setPendingLabel(remaining[0] ?? '');
+          return nextOrder;
+        });
       } else {
-        setStepStatus(`Failed to run ${pendingLabel}.`);
+        setStepStatus(`Failed to run ${finishedLabel}.`);
       }
     } catch (err) {
       console.error(err);
-      setStepStatus(`Error running ${pendingLabel}.`);
+      setStepStatus(`Error running ${finishedLabel}.`);
     } finally {
       setRunningLabel(null);
     }
@@ -217,8 +251,8 @@ const ResearchAggregator: React.FC<ResearchAggregatorProps> = ({ reasoningConfig
   for (const stepResult of Object.values(stepResults)) {
     for (const urls of Object.values(stepResult.groups)) gatheredUrls.push(...urls);
   }
-  if (scrapeResult) {
-    for (const post of scrapeResult.posts) gatheredUrls.push(post.link);
+  for (const scraped of Object.values(scrapeResults)) {
+    for (const post of scraped.posts) gatheredUrls.push(post.link);
   }
   const uniqueGatheredUrls = Array.from(new Set(gatheredUrls));
 
@@ -265,20 +299,21 @@ const ResearchAggregator: React.FC<ResearchAggregatorProps> = ({ reasoningConfig
     }
     setScraping(true);
     setScrapeStatus('Discovering latest posts and extracting content...');
-    setScrapeResult(null);
+    const homepageKey = homepageUrl.trim();
     try {
       const response = await fetch(`${apiBase()}/api/v1/research/scrape`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          homepage_url: homepageUrl.trim(),
+          homepage_url: homepageKey,
           post_limit: postLimit,
           persist,
         }),
       });
       if (response.ok) {
         const data: ScrapeResult = await response.json();
-        setScrapeResult(data);
+        setScrapeResults((prev) => ({ ...prev, [homepageKey]: data }));
+        setLastScrapeKey(homepageKey);
         setScrapeStatus(`Extracted ${data.posts.length} post(s) from ${homepageUrl}.`);
       } else {
         setScrapeStatus('Scrape failed.');
@@ -307,8 +342,239 @@ const ResearchAggregator: React.FC<ResearchAggregatorProps> = ({ reasoningConfig
     }
   };
 
+  const refreshSessions = async () => {
+    try {
+      const response = await fetch(`${apiBase()}/api/v1/research/sessions`);
+      if (response.ok) {
+        setSessions(await response.json());
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  useEffect(() => {
+    refreshSessions();
+    // Auto-restore whatever session App.tsx already had active (e.g. from
+    // localStorage on a page refresh) so the user doesn't have to re-pick it.
+    if (activeSessionId) {
+      handleLoadSession(activeSessionId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const applyLoadedSession = (session: ResearchSession) => {
+    // Loading writes state that the autosave effect below also watches;
+    // skip the very next autosave tick so restoring a session doesn't
+    // immediately re-PUT it right back (redundant, and briefly races the
+    // load itself).
+    skipNextAutosave.current = true;
+    setStepResults(session.step_results as Record<string, AggregateResult>);
+    setStepOrder(session.step_order);
+    setResult((session.custom_result as AggregateResult | null) ?? null);
+    setScrapeResults((session.scrape_results as Record<string, ScrapeResult>) ?? {});
+    setLastScrapeKey(Object.keys(session.scrape_results ?? {}).slice(-1)[0] ?? null);
+    setAnalyzeResult((session.analyze_result as AnalyzeResult | null) ?? null);
+    setFilterDomain(session.filter_domain ?? '');
+    setPersist(session.persist_flag);
+    setClusters(session.clusters);
+    if (session.reasoning_config && onRestoreReasoningConfig) {
+      onRestoreReasoningConfig(session.reasoning_config);
+    }
+
+    const applyPendingLabel = (labels: string[]) => {
+      const remaining = labels.filter((l) => !session.step_order.includes(l));
+      setPendingLabel(remaining[0] ?? '');
+    };
+    if (defaultLabels) {
+      applyPendingLabel(defaultLabels);
+    } else {
+      fetch(`${apiBase()}/api/v1/research/default-sources`)
+        .then((res) => (res.ok ? res.json() : {}))
+        .then((data: Record<string, string[]>) => {
+          const labels = Object.keys(data);
+          setDefaultLabels(labels);
+          applyPendingLabel(labels);
+        })
+        .catch(() => {});
+    }
+  };
+
+  const handleCreateSession = async () => {
+    setSessionStatus('Creating session...');
+    try {
+      const response = await fetch(`${apiBase()}/api/v1/research/sessions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: sessionName.trim() || 'Untitled Session', reasoning_config: reasoningConfig || null }),
+      });
+      if (response.ok) {
+        const session: ResearchSession = await response.json();
+        onSessionChange?.(session.session_id);
+        setSessionName('');
+        applyLoadedSession(session);
+        setSessionStatus(`Created "${session.name}".`);
+        refreshSessions();
+      } else {
+        setSessionStatus('Failed to create session.');
+      }
+    } catch (err) {
+      console.error(err);
+      setSessionStatus('Error creating session.');
+    }
+  };
+
+  const handleLoadSession = async (sessionId: string) => {
+    if (!sessionId) return;
+    setSessionStatus('Loading session...');
+    try {
+      const response = await fetch(`${apiBase()}/api/v1/research/sessions/${sessionId}`);
+      if (response.ok) {
+        const session: ResearchSession = await response.json();
+        onSessionChange?.(session.session_id);
+        applyLoadedSession(session);
+        setSessionStatus(`Loaded "${session.name}".`);
+      } else {
+        setSessionStatus('Failed to load session.');
+      }
+    } catch (err) {
+      console.error(err);
+      setSessionStatus('Error loading session.');
+    }
+  };
+
+  const handleDeleteSession = async (sessionId: string) => {
+    try {
+      await fetch(`${apiBase()}/api/v1/research/sessions/${sessionId}`, { method: 'DELETE' });
+      if (activeSessionId === sessionId) {
+        onSessionChange?.(null);
+        setClusters([]);
+      }
+      setSessionStatus('Session deleted.');
+      refreshSessions();
+    } catch (err) {
+      console.error(err);
+      setSessionStatus('Error deleting session.');
+    }
+  };
+
+  const saveSession = async (silent = false) => {
+    if (!activeSessionId) return;
+    if (!silent) setSavingSession(true);
+    try {
+      const response = await fetch(`${apiBase()}/api/v1/research/sessions/${activeSessionId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          custom_result: result,
+          scrape_results: scrapeResults,
+          analyze_result: analyzeResult,
+          reasoning_config: reasoningConfig || null,
+          filter_domain: filterDomain,
+          persist_flag: persist,
+        }),
+      });
+      if (response.ok) {
+        setLastSavedAt(new Date().toLocaleTimeString());
+        if (!silent) setSessionStatus('Session saved.');
+        refreshSessions();
+      } else if (!silent) {
+        setSessionStatus('Failed to save session.');
+      }
+    } catch (err) {
+      console.error(err);
+      if (!silent) setSessionStatus('Error saving session.');
+    } finally {
+      if (!silent) setSavingSession(false);
+    }
+  };
+
+  // Debounced autosave: once a session is active, changes to the custom
+  // aggregate result, scrape results, or analyze result are persisted
+  // automatically ~1.5s after the last change, in addition to the explicit
+  // Save button. Curated-pipeline steps are already autosaved server-side
+  // per-step (see handleRunPendingLabel's session_id param), so they aren't
+  // in this dependency list.
+  useEffect(() => {
+    if (!activeSessionId) return;
+    if (skipNextAutosave.current) {
+      skipNextAutosave.current = false;
+      return;
+    }
+    const timer = setTimeout(() => {
+      saveSession(true);
+    }, 1500);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [result, scrapeResults, analyzeResult, activeSessionId]);
+
   return (
     <div className="space-y-6">
+      <div className="glass-panel p-6 rounded-xl border border-gray-700/50">
+        <h2 className="text-2xl font-bold mb-2 flex items-center gap-2">
+          <FolderOpen className="w-6 h-6 text-gray-300" />
+          Research Session
+        </h2>
+        <p className="text-sm text-gray-400 mb-4">
+          Everything below — curated-pipeline steps, aggregate/scrape/analyze results, the applied
+          reasoning config, and the cluster board — is saved to disk under a named session, so you
+          can pause and resume across reloads or restarts.
+        </p>
+        <div className="flex flex-col md:flex-row gap-3">
+          <input
+            type="text"
+            className="input-glass flex-1"
+            placeholder="New session name..."
+            value={sessionName}
+            onChange={(e) => setSessionName(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && handleCreateSession()}
+          />
+          <button className="btn-glass px-4 py-2 flex items-center gap-1 whitespace-nowrap" onClick={handleCreateSession}>
+            <Plus className="w-4 h-4" /> New Session
+          </button>
+          <select
+            className="input-glass flex-1"
+            value={activeSessionId ?? ''}
+            onChange={(e) => e.target.value && handleLoadSession(e.target.value)}
+          >
+            <option value="">Select a saved session...</option>
+            {sessions.map((s) => (
+              <option key={s.session_id} value={s.session_id}>
+                {s.name} ({s.step_count} steps, {s.cluster_count} clusters)
+              </option>
+            ))}
+          </select>
+          {activeSessionId && (
+            <>
+              <button
+                className="btn-primary px-4 py-2 flex items-center gap-1 whitespace-nowrap"
+                onClick={() => saveSession(false)}
+                disabled={savingSession}
+              >
+                <Save className="w-4 h-4" /> {savingSession ? 'Saving...' : 'Save'}
+              </button>
+              <button
+                className="btn-glass px-4 py-2 flex items-center gap-1 whitespace-nowrap border-red-500/50 text-red-400 hover:bg-red-500/10"
+                onClick={() => handleDeleteSession(activeSessionId)}
+              >
+                <Trash2 className="w-4 h-4" /> Delete
+              </button>
+            </>
+          )}
+        </div>
+        {(sessionStatus || lastSavedAt) && (
+          <p className="text-xs text-gray-500 mt-2">
+            {sessionStatus} {lastSavedAt && `(last saved ${lastSavedAt})`}
+          </p>
+        )}
+        {!activeSessionId && (
+          <p className="text-xs text-amber-400/80 mt-2">
+            No session active — the cluster board requires one. Everything else still works, but
+            curated-pipeline step progress won't be saved to disk until you create or load a session.
+          </p>
+        )}
+      </div>
+
       {reasoningConfig && (
         <div className="glass-panel p-4 rounded-xl border border-purple-500/30 flex items-center gap-3 text-sm">
           <Zap className="w-5 h-5 text-purple-400 shrink-0" />
@@ -493,6 +759,16 @@ const ResearchAggregator: React.FC<ResearchAggregatorProps> = ({ reasoningConfig
           </div>
         </div>
       )}
+
+      <ClusterBoard
+        sessionId={activeSessionId}
+        clusters={clusters}
+        onClustersChange={setClusters}
+        availableItems={[
+          ...Object.keys(cumulativeDomainLabels).map((domain) => ({ value: domain, kind: 'domain' })),
+          ...uniqueGatheredUrls.map((url) => ({ value: url, kind: 'url' })),
+        ]}
+      />
 
       {Object.keys(cumulativeCorrelated).length > 0 && (
         <div className="glass-panel p-6 rounded-xl border border-amber-500/30">

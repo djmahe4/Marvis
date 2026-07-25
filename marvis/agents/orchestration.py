@@ -20,6 +20,9 @@ class TaskStatus(StrEnum):
     QUEUED = "queued"
     RUNNING = "running"
     COMPLETED = "completed"
+    INTERRUPTED = "interrupted"
+    """Terminal state assigned at boot to tasks that were RUNNING when the
+    previous process died. Never set during normal execution."""
 
 
 @dataclass(slots=True)
@@ -83,6 +86,7 @@ class TaskOrchestrator:
         max_parallel: int = 2,
         genai_client: GenAIClient | None = None,
         on_status_change: Callable[[AgentTask], Any] | None = None,
+        store: Any | None = None,
     ) -> None:
         self.registry = registry
         self.max_parallel = max_parallel
@@ -92,12 +96,15 @@ class TaskOrchestrator:
         self._queue: deque[str] = deque()
         self._tasks: dict[str, AgentTask] = {}
         self._running: set[str] = set()
+        self._store = store
 
     def submit(self, capability: str, payload: dict[str, Any]) -> AgentTask:
         """Submit a task and schedule if capacity is available."""
         task = AgentTask(task_id=str(uuid4()), capability=capability, payload=payload)
         self._tasks[task.task_id] = task
         self._queue.append(task.task_id)
+        if self._store is not None:
+            self._store.upsert_task(task, queue_index=len(self._queue) - 1)
         if self.on_status_change:
             self.on_status_change(task)
         self._schedule()
@@ -112,10 +119,12 @@ class TaskOrchestrator:
             task.status = TaskStatus.RUNNING
             task.assigned_agent = agent.name
             self._running.add(task_id)
-            
+            if self._store is not None:
+                self._store.upsert_task(task)
+
             if self.on_status_change:
                 self.on_status_change(task)
-                
+
             # Actively execute the task in the background
             try:
                 loop = asyncio.get_running_loop()
@@ -153,13 +162,46 @@ class TaskOrchestrator:
         task.result = result
         self._running.discard(task_id)
         self.entangled_memory.merge({task_id: result})
-        
+        if self._store is not None:
+            self._store.upsert_task(task)
+            self._store.save_belief(task_id, result)
+
         if self.on_status_change:
             self.on_status_change(task)
-            
+
         self._schedule()
         return task
 
     def get(self, task_id: str) -> AgentTask:
         """Get task details by identifier."""
         return self._tasks[task_id]
+
+    def list_tasks(self) -> list[AgentTask]:
+        """Return all known tasks, newest first."""
+        return list(reversed(list(self._tasks.values())))
+
+    def restore(self, persisted_tasks: list[dict[str, Any]]) -> None:
+        """Repopulate _tasks/_queue from disk at boot. Deliberately does NOT
+        call _schedule() — at boot there is no running event loop, and
+        _schedule() flips status to RUNNING before checking for one, which
+        would leave restored tasks permanently stuck (status says RUNNING,
+        but no asyncio task actually exists to run them). Scheduling must be
+        kicked separately once a loop is available (e.g. an app startup
+        hook). Also deliberately does not invoke on_status_change — restore
+        is not a state transition callers should be notified about."""
+        queued: list[tuple[int, str]] = []
+        for row in persisted_tasks:
+            task = AgentTask(
+                task_id=row["task_id"],
+                capability=row["capability"],
+                payload=row["payload"],
+                status=TaskStatus(row["status"]),
+                assigned_agent=row["assigned_agent"],
+                result=row["result"],
+            )
+            self._tasks[task.task_id] = task
+            if task.status == TaskStatus.QUEUED:
+                queued.append((row.get("queue_index") or 0, task.task_id))
+
+        for _, task_id in sorted(queued, key=lambda pair: pair[0]):
+            self._queue.append(task_id)

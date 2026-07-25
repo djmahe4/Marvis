@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { Activity, Terminal } from 'lucide-react';
+import { apiBase, wsBase } from '../lib/api';
 
 interface Task {
   id: string;
-  status: 'queued' | 'running' | 'completed';
+  status: 'queued' | 'running' | 'completed' | 'interrupted';
   payload: string;
 }
 
@@ -11,11 +12,33 @@ const AgentOrchestratorVisualizer: React.FC = () => {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [logs, setLogs] = useState<string[]>(['Agent system initialized...', 'Connecting to WebSocket...']);
 
+  // Restored (including interrupted) tasks are only known to the backend
+  // via disk persistence at boot -- they never fire a WebSocket event, so
+  // this initial fetch is the only way they become visible here.
   useEffect(() => {
-    const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsHost = window.location.hostname ? `${window.location.hostname}:8000` : 'localhost:8000';
-    const wsUrl = `${wsProtocol}//${wsHost}/ws/agents`;
-    
+    let cancelled = false;
+    fetch(`${apiBase()}/api/v1/tasks`)
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data: Array<{ task_id: string; status: Task['status']; payload?: { prompt?: string } }>) => {
+        if (cancelled) return;
+        const initial: Task[] = data.slice(0, 10).map((t) => ({
+          id: t.task_id,
+          status: t.status,
+          payload: t.payload?.prompt || 'No payload',
+        }));
+        setTasks(initial);
+      })
+      .catch(() => {
+        /* backend may not be reachable yet; WebSocket connection below will still be attempted */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    const wsUrl = `${wsBase()}/ws/agents`;
+
     const socket = new WebSocket(wsUrl);
 
     socket.onopen = () => {
@@ -32,7 +55,7 @@ const AgentOrchestratorVisualizer: React.FC = () => {
             status: taskData.status,
             payload: taskData.payload?.prompt || 'No payload'
           };
-          
+
           setTasks(prev => {
             const filtered = prev.filter(t => t.id !== newTask.id);
             return [newTask, ...filtered].slice(0, 10);
@@ -45,7 +68,7 @@ const AgentOrchestratorVisualizer: React.FC = () => {
       }
     };
 
-    socket.onerror = (error) => {
+    socket.onerror = () => {
       setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] WebSocket Error`].slice(-15));
     };
 
@@ -78,6 +101,7 @@ const AgentOrchestratorVisualizer: React.FC = () => {
                 <span className={`px-2 py-1 text-xs rounded-full ${
                   task.status === 'running' ? 'bg-green-500/20 text-green-400' :
                   task.status === 'completed' ? 'bg-blue-500/20 text-blue-400' :
+                  task.status === 'interrupted' ? 'bg-red-500/20 text-red-400' :
                   'bg-yellow-500/20 text-yellow-400'
                 }`}>
                   {task.status.toUpperCase()}

@@ -16,9 +16,68 @@ export interface ReasoningConfig {
   gate_counts: { H: number; CNOT: number; X: number };
 }
 
+// Mirrors the full-session response shape from GET /api/v1/research/sessions/{id}.
+// Exported here (next to ReasoningConfig) since both ResearchAggregator and
+// ClusterBoard consume it.
+export interface ClusterMember {
+  item_value: string;
+  item_kind: string;
+  note: string | null;
+}
+
+export interface ResearchCluster {
+  cluster_id: string;
+  name: string;
+  color: string | null;
+  position: number;
+  members: ClusterMember[];
+}
+
+export interface ResearchSession {
+  session_id: string;
+  name: string;
+  reasoning_config: ReasoningConfig | null;
+  custom_result: unknown | null;
+  scrape_results: Record<string, unknown>;
+  analyze_result: unknown | null;
+  filter_domain: string | null;
+  persist_flag: boolean;
+  step_order: string[];
+  step_results: Record<string, unknown>;
+  clusters: ResearchCluster[];
+  created_at: string;
+  updated_at: string;
+}
+
+const ACTIVE_SESSION_STORAGE_KEY = 'marvis.activeResearchSessionId';
+
 const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<Tab>('dashboard');
   const [reasoningConfig, setReasoningConfig] = useState<ReasoningConfig | null>(null);
+  // The session's full payload lives inside ResearchAggregator's own state;
+  // App only tracks which session id is active, since loading a session must
+  // be able to flow back up into reasoningConfig (Circuit Builder <-> Research
+  // is a two-way relationship once sessions restore a saved config).
+  const [activeSessionId, setActiveSessionIdState] = useState<string | null>(() => {
+    try {
+      return window.localStorage.getItem(ACTIVE_SESSION_STORAGE_KEY);
+    } catch {
+      return null;
+    }
+  });
+
+  const setActiveSessionId = (sessionId: string | null) => {
+    setActiveSessionIdState(sessionId);
+    try {
+      if (sessionId) {
+        window.localStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, sessionId);
+      } else {
+        window.localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
+      }
+    } catch {
+      /* localStorage unavailable (e.g. private browsing) -- session id is still tracked in state */
+    }
+  };
 
   return (
     <div className="flex h-screen overflow-hidden">
@@ -118,7 +177,12 @@ const App: React.FC = () => {
           )}
 
           {activeTab === 'research' && (
-            <ResearchAggregator reasoningConfig={reasoningConfig} />
+            <ResearchAggregator
+              reasoningConfig={reasoningConfig}
+              activeSessionId={activeSessionId}
+              onSessionChange={setActiveSessionId}
+              onRestoreReasoningConfig={setReasoningConfig}
+            />
           )}
         </div>
       </main>

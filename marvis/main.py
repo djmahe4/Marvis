@@ -12,7 +12,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from marvis.agents.orchestration import AgentDefinition, AgentRegistry, TaskOrchestrator
-from marvis.knowledge.temporal import TemporalSnapshotSystem
+from marvis.agents.task_store import TaskStore
+from marvis.knowledge.temporal import Snapshot, TemporalSnapshotSystem
 from marvis.knowledge.wiki import QuantumWiki
 from marvis.knowledge.grover import grover_amplify
 from marvis.knowledge.cve import CVEFetcher
@@ -20,6 +21,8 @@ from marvis.knowledge.git_tree import GitHubTreeTraverser
 from marvis.knowledge.memory import CVEMemory, ResearchMemory
 from marvis.knowledge.research import BlogResearchAggregator, DEFAULT_SOURCE_LISTS
 from marvis.knowledge.scraper import SiteScraper
+from marvis.knowledge.sessions import ResearchSessionStore, ClusterStore
+from marvis.knowledge.state_store import TemporalStore, WikiStore
 from marvis.knowledge.diff_analyzer import parse_git_diff
 from marvis.knowledge.cve_context_extractor import CVEContextExtractor
 from marvis.quantum.reasoning import (
@@ -28,6 +31,7 @@ from marvis.quantum.reasoning import (
     QuantumReasoningLoop,
     circuit_to_reasoning_config,
 )
+from marvis.quantum.reasoning_store import ReasoningStore
 from marvis.genai_client import GenAIClient
 
 
@@ -116,6 +120,63 @@ class ResearchAggregateRequest(BaseModel):
     persist: bool = False
     use_default: bool = False
     source_label: str | None = None
+    session_id: str | None = None
+    """When set alongside use_default+source_label, the step's result is
+    also autosaved into the named session -- durable even if the browser
+    closes the instant this request resolves."""
+
+
+class CreateSessionRequest(BaseModel):
+    """Input payload for creating a new resumable research session."""
+
+    name: str
+    reasoning_config: dict[str, Any] | None = None
+
+
+class UpdateSessionRequest(BaseModel):
+    """Partial update payload for a research session; all fields optional."""
+
+    name: str | None = None
+    reasoning_config: dict[str, Any] | None = None
+    custom_result: dict[str, Any] | None = None
+    scrape_results: dict[str, Any] | None = None
+    analyze_result: dict[str, Any] | None = None
+    filter_domain: str | None = None
+    persist_flag: bool | None = None
+
+
+class SaveSessionStepRequest(BaseModel):
+    """Input payload for durably recording one curated-pipeline step."""
+
+    source_label: str
+    result: dict[str, Any]
+
+
+class CreateClusterRequest(BaseModel):
+    """Input payload for creating a cluster on the drag-and-drop board."""
+
+    name: str
+    color: str | None = None
+    position: int = 0
+
+
+class UpdateClusterRequest(BaseModel):
+    """Partial update payload for a cluster; all fields optional."""
+
+    name: str | None = None
+    color: str | None = None
+    position: int | None = None
+
+
+class AddClusterMemberRequest(BaseModel):
+    """Input payload for dropping a source onto a cluster. `from_cluster_id`
+    makes a drag between two clusters a single atomic request instead of a
+    delete-then-add pair that can half-fail and lose the item."""
+
+    item_value: str
+    item_kind: str = "url"
+    note: str | None = None
+    from_cluster_id: str | None = None
 
 
 class WebSocketHub:
@@ -154,7 +215,7 @@ def handle_status_change(task) -> None:
         pass
 
 
-def _build_orchestrator() -> TaskOrchestrator:
+def _build_orchestrator(store: TaskStore | None = None) -> TaskOrchestrator:
     """Create orchestrator with Phase 1 default agent definitions and active client."""
     registry = AgentRegistry()
     registry.register(
@@ -198,7 +259,8 @@ def _build_orchestrator() -> TaskOrchestrator:
         registry=registry,
         max_parallel=2,
         genai_client=genai_client,
-        on_status_change=handle_status_change
+        on_status_change=handle_status_change,
+        store=store,
     )
 
 
@@ -213,23 +275,93 @@ app.add_middleware(
 )
 
 ws_hub = WebSocketHub()
-quantum_loop = QuantumReasoningLoop(memory=QuantumMemory(), max_branches=3)
-orchestrator = _build_orchestrator()
+
+# --- Disk persistence configuration ---
+# MARVIS_DB_PATH redirects every SQLite-backed store at once (used by
+# tests/conftest.py to isolate the suite from the developer's real db).
+# MARVIS_PERSIST=0 disables all persistence hooks -- every store below
+# becomes None, and every opt-in class (`store=None`) reverts to the
+# original in-memory-only behaviour with zero disk I/O.
+DB_PATH = os.environ.get("MARVIS_DB_PATH", "cve_memory.db")
+PERSIST_ENABLED = os.environ.get("MARVIS_PERSIST", "1") != "0"
+
+if PERSIST_ENABLED:
+    temporal_store = TemporalStore(db_path=DB_PATH)
+    wiki_store = WikiStore(db_path=DB_PATH)
+    reasoning_store = ReasoningStore(db_path=DB_PATH)
+    task_store = TaskStore(db_path=DB_PATH)
+    session_store = ResearchSessionStore(db_path=DB_PATH)
+    cluster_store = ClusterStore(db_path=DB_PATH)
+else:
+    temporal_store = wiki_store = reasoning_store = task_store = None
+    session_store = cluster_store = None
+
+quantum_loop = QuantumReasoningLoop(memory=QuantumMemory(store=reasoning_store), max_branches=3)
+orchestrator = _build_orchestrator(store=task_store)
 reasoning_sessions: dict[str, dict[str, Any]] = {}
 
-wiki = QuantumWiki()
-wiki.create_article("Qubit", "Fundamental unit of quantum info.")
-wiki.create_article("Superposition", "Ability to exist in multiple states.")
-wiki.create_article("Entanglement", "State synchronization between qubits.")
-
-temporal_system = TemporalSnapshotSystem()
+wiki = QuantumWiki(store=wiki_store)
+temporal_system = TemporalSnapshotSystem(store=temporal_store)
 cve_fetcher = CVEFetcher()
-cve_memory = CVEMemory()
+cve_memory = CVEMemory(db_path=DB_PATH)
 cve_extractor = CVEContextExtractor(cve_fetcher=cve_fetcher)
 
 research_aggregator = BlogResearchAggregator()
-research_memory = ResearchMemory()
+research_memory = ResearchMemory(db_path=DB_PATH)
 site_scraper = SiteScraper()
+
+
+def _seed_default_wiki() -> None:
+    """The original hardcoded starter articles -- only run when the wiki is
+    genuinely empty (i.e. nothing was restored from disk), so persisted
+    articles are never clobbered on restart."""
+    wiki.create_article("Qubit", "Fundamental unit of quantum info.")
+    wiki.create_article("Superposition", "Ability to exist in multiple states.")
+    wiki.create_article("Entanglement", "State synchronization between qubits.")
+
+
+def _restore_persisted_state() -> None:
+    """Restore-before-seed: populate in-memory structures directly from
+    disk via private-attribute assignment, never via the write-through
+    public methods (create_article/save_snapshot/etc), which would
+    immediately re-write every row that was just read back."""
+    if not PERSIST_ENABLED:
+        _seed_default_wiki()
+        return
+
+    wiki.articles.update(wiki_store.load_all())
+    if not wiki.articles:
+        _seed_default_wiki()
+
+    temporal_system._snapshots = [
+        Snapshot(state_id=sid, data=data) for sid, data in temporal_store.load_all()
+    ]
+
+    quantum_loop.memory._timeline = reasoning_store.load_timeline()
+    for session_id, session in reasoning_store.load_sessions().items():
+        reasoning_sessions[session_id] = session
+
+    orchestrator.entangled_memory.beliefs.update(task_store.load_beliefs())
+    task_store.mark_orphaned_running()
+    orchestrator.restore(task_store.load_tasks())
+
+
+_restore_persisted_state()
+
+
+@app.on_event("startup")
+async def _kick_restored_task_scheduling() -> None:
+    """Requeued (previously QUEUED) tasks are sitting in orchestrator._queue
+    after restore(), but restore() deliberately never calls _schedule() --
+    there's no running event loop at module-import time, and _schedule()
+    flips status to RUNNING before checking for one, which would leave them
+    permanently stuck. Once FastAPI's startup event fires, a loop exists, so
+    it's safe to schedule here. Guarded on PERSIST_ENABLED so this is a
+    no-op (empty queue) when persistence is off, including under
+    TestClient(app) in tests, which would otherwise dispatch real LLM calls
+    for any leftover queued rows."""
+    if PERSIST_ENABLED:
+        orchestrator._schedule()
 
 
 @app.get("/health")
@@ -323,6 +455,15 @@ async def complete_task(task_id: str, request: TaskCompleteRequest) -> dict[str,
     return asdict(task)
 
 
+@app.get("/api/v1/tasks")
+def list_tasks() -> list[dict[str, Any]]:
+    """List all known orchestrated tasks, newest first. Needed for restored
+    (including interrupted) tasks to be visible after a restart -- the
+    AgentOrchestratorVisualizer otherwise only learns about tasks from live
+    WebSocket events, and boot restore intentionally emits none."""
+    return [asdict(task) for task in orchestrator.list_tasks()]
+
+
 @app.get("/api/v1/tasks/{task_id}")
 def get_task(task_id: str) -> dict[str, Any]:
     """Fetch details for one orchestrated task."""
@@ -400,6 +541,11 @@ def get_timeline() -> list[dict[str, Any]]:
 def rewind_timeline(request: RewindRequest) -> dict[str, Any]:
     try:
         wiki.articles = temporal_system.rewind_to(request.state_id)
+        # wiki.articles is replaced wholesale here rather than going through
+        # create_article, so the disk-backed wiki store needs an explicit
+        # sync or it would retain articles this rewind just removed.
+        if wiki_store is not None:
+            wiki_store.replace_all(wiki.articles)
         return wiki.articles
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
@@ -479,6 +625,12 @@ def aggregate_research(request: ResearchAggregateRequest) -> dict[str, Any]:
             keywords = [domain] + result["correlated_domains"].get(domain, [])
             for url in urls:
                 research_memory.save_source(url, domain, source_list_label, keywords=keywords)
+
+    if request.session_id and request.use_default and request.source_label and session_store is not None:
+        existing = session_store.load_session(request.session_id)
+        if existing is not None:
+            next_index = len(existing["step_order"]) if request.source_label not in existing["step_order"] else existing["step_order"].index(request.source_label)
+            session_store.save_step(request.session_id, request.source_label, next_index, result)
 
     return result
 
@@ -567,4 +719,153 @@ def scrape_site(request: ScrapeSiteRequest) -> dict[str, Any]:
             research_memory.save_source(post["link"], domain, request.homepage_url, keywords=[domain])
 
     return result
+
+
+def _require_session_store() -> None:
+    if session_store is None:
+        raise HTTPException(status_code=503, detail="Persistence is disabled (MARVIS_PERSIST=0)")
+
+
+def _require_cluster_store() -> None:
+    if cluster_store is None:
+        raise HTTPException(status_code=503, detail="Persistence is disabled (MARVIS_PERSIST=0)")
+
+
+@app.post("/api/v1/research/sessions")
+def create_research_session(request: CreateSessionRequest) -> dict[str, Any]:
+    """Create a new named, resumable research session."""
+    _require_session_store()
+    return session_store.create_session(request.name, request.reasoning_config)
+
+
+@app.get("/api/v1/research/sessions")
+def list_research_sessions() -> list[dict[str, Any]]:
+    """List saved research sessions as lightweight summaries (never the full
+    step/scrape/analyze payloads -- use GET .../sessions/{id} for those)."""
+    _require_session_store()
+    return session_store.list_sessions()
+
+
+@app.get("/api/v1/research/sessions/{session_id}")
+def get_research_session(session_id: str) -> dict[str, Any]:
+    """Load a full research session -- step order/results, custom aggregate
+    result, scrape results, analyze result, reasoning config, and clusters --
+    everything the Research tab needs to restore itself after a reload."""
+    _require_session_store()
+    session = session_store.load_session(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="session not found")
+    return session
+
+
+@app.put("/api/v1/research/sessions/{session_id}")
+def update_research_session(session_id: str, request: UpdateSessionRequest) -> dict[str, Any]:
+    """Partially update a session -- only fields provided in the request body
+    are written."""
+    _require_session_store()
+    updated = session_store.update_session(
+        session_id, **request.model_dump(exclude_unset=True)
+    )
+    if updated is None:
+        raise HTTPException(status_code=404, detail="session not found")
+    return updated
+
+
+@app.delete("/api/v1/research/sessions/{session_id}")
+def delete_research_session(session_id: str) -> dict[str, Any]:
+    """Delete a session and cascade-delete its steps and clusters."""
+    _require_session_store()
+    session_store.delete_session(session_id)
+    return {"deleted": session_id}
+
+
+@app.post("/api/v1/research/sessions/{session_id}/steps")
+def save_research_session_step(session_id: str, request: SaveSessionStepRequest) -> dict[str, Any]:
+    """Durably record one curated-pipeline (or custom) step's result under a
+    session, upserting in place if that source_label was already run."""
+    _require_session_store()
+    existing = session_store.load_session(session_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="session not found")
+    step_index = (
+        existing["step_order"].index(request.source_label)
+        if request.source_label in existing["step_order"]
+        else len(existing["step_order"])
+    )
+    session_store.save_step(session_id, request.source_label, step_index, request.result)
+    updated = session_store.load_session(session_id)
+    return {"step_order": updated["step_order"], "step_index": step_index}
+
+
+@app.delete("/api/v1/research/sessions/{session_id}/steps/{source_label:path}")
+def delete_research_session_step(session_id: str, source_label: str) -> dict[str, Any]:
+    """Remove one step from a session (e.g. to re-run it from scratch)."""
+    _require_session_store()
+    session_store.delete_step(session_id, source_label)
+    updated = session_store.load_session(session_id)
+    if updated is None:
+        raise HTTPException(status_code=404, detail="session not found")
+    return {"step_order": updated["step_order"]}
+
+
+@app.get("/api/v1/research/sessions/{session_id}/clusters")
+def list_session_clusters(session_id: str) -> list[dict[str, Any]]:
+    """List the cluster board for one session."""
+    _require_cluster_store()
+    return cluster_store.list_clusters(session_id)
+
+
+@app.post("/api/v1/research/sessions/{session_id}/clusters")
+def create_session_cluster(session_id: str, request: CreateClusterRequest) -> dict[str, Any]:
+    """Create a new named cluster on a session's drag-and-drop board."""
+    _require_cluster_store()
+    return cluster_store.create_cluster(session_id, request.name, request.color, request.position)
+
+
+@app.patch("/api/v1/research/clusters/{cluster_id}")
+def update_cluster(cluster_id: str, request: UpdateClusterRequest) -> dict[str, Any]:
+    """Rename/recolor/reorder a cluster."""
+    _require_cluster_store()
+    updated = cluster_store.rename_cluster(cluster_id, request.name, request.color, request.position)
+    if updated is None:
+        raise HTTPException(status_code=404, detail="cluster not found")
+    return updated
+
+
+@app.delete("/api/v1/research/clusters/{cluster_id}")
+def delete_cluster(cluster_id: str) -> dict[str, Any]:
+    """Delete a cluster and its memberships."""
+    _require_cluster_store()
+    cluster_store.delete_cluster(cluster_id)
+    return {"deleted": cluster_id}
+
+
+@app.post("/api/v1/research/clusters/{cluster_id}/members")
+def add_cluster_member(cluster_id: str, request: AddClusterMemberRequest) -> dict[str, Any]:
+    """Assign a source (URL or domain) to a cluster -- this is what a
+    drag-and-drop onto a cluster column calls. If `from_cluster_id` is set,
+    the move happens atomically in one request instead of a delete-then-add
+    pair that could half-fail and lose the item."""
+    _require_cluster_store()
+    if request.from_cluster_id:
+        updated = cluster_store.move_member(
+            request.from_cluster_id, cluster_id, request.item_value, request.item_kind
+        )
+    else:
+        updated = cluster_store.add_member(
+            cluster_id, request.item_value, request.item_kind, request.note
+        )
+    if updated is None:
+        raise HTTPException(status_code=404, detail="cluster not found")
+    return updated
+
+
+@app.delete("/api/v1/research/clusters/{cluster_id}/members")
+def remove_cluster_member(cluster_id: str, item_value: str) -> dict[str, Any]:
+    """Remove a source from a cluster -- what dropping it back on Unassigned calls."""
+    _require_cluster_store()
+    updated = cluster_store.remove_member(cluster_id, item_value)
+    if updated is None:
+        raise HTTPException(status_code=404, detail="cluster not found")
+    return updated
 

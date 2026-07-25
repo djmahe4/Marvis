@@ -142,7 +142,37 @@ graph TD
 
 ---
 
-## 6. Quantum-Inspired Concepts in LLM Workflows
+## 6. Disk Persistence & Restart Semantics
+
+Every in-memory structure above (`wiki.articles`, `temporal_system._snapshots`, `quantum_loop.memory._timeline`, `reasoning_sessions`, and the orchestrator's `_tasks`/`_queue`) is write-through persisted to SQLite. The in-memory objects remain the source of truth for every read — persistence only mirrors writes to disk and restores from it once, at boot, before any request is served.
+
+```mermaid
+graph TD
+    Boot([Process Start]) --> Config["Resolve MARVIS_DB_PATH / MARVIS_PERSIST"]
+    Config -->|disabled| InMemoryOnly["All stores = None -- original in-memory-only behavior"]
+    Config -->|enabled| BuildStores["Construct TemporalStore, WikiStore, ReasoningStore, TaskStore, SessionStore, ClusterStore"]
+
+    BuildStores --> RestoreWiki["Restore wiki.articles from disk"]
+    RestoreWiki -->|empty| SeedWiki["Seed the 3 default articles (only if nothing was restored)"]
+    RestoreWiki -->|non-empty| SkipSeed[Skip seeding]
+
+    BuildStores --> RestoreTemporal["Restore temporal_system._snapshots"]
+    BuildStores --> RestoreReasoning["Restore quantum_loop.memory._timeline + reasoning_sessions"]
+    BuildStores --> MarkOrphans["mark_orphaned_running(): any task persisted RUNNING -> INTERRUPTED"]
+    MarkOrphans --> RestoreTasks["orchestrator.restore(): repopulate _tasks; requeue only QUEUED tasks"]
+    RestoreTasks --> StartupHook["FastAPI startup hook: orchestrator._schedule()"]
+    StartupHook --> Serving([Ready to serve requests])
+```
+
+**Why restore doesn't call `_schedule()` directly**: at module-import time there is no running asyncio event loop, and `_schedule()` flips a task's status to `RUNNING` *before* checking for one — calling it during restore would leave requeued tasks permanently stuck (marked running, nothing actually executing them). Scheduling is kicked separately from a FastAPI startup hook, once a loop genuinely exists.
+
+**Why a RUNNING task becomes INTERRUPTED, not requeued or silently completed**: a task that was `RUNNING` when the process died has no surviving asyncio task behind it. Leaving it `RUNNING` would permanently consume a concurrency slot against `max_parallel`, deadlocking the orchestrator after enough crashes. Auto-requeuing it would re-fire a rate-limited, non-idempotent Gemini call. Marking it `COMPLETED` would lie about work that never finished. `INTERRUPTED` is therefore a new terminal `TaskStatus` — honest, frees the slot, and keeps enough state (`payload`, `assigned_agent`) that a future manual retry is a one-line `orchestrator.submit(task.capability, task.payload)`.
+
+**Resumable research sessions** (§5's aggregation pipeline output) persist separately from the two core loops, under `research_sessions`/`research_session_steps`/`research_clusters`/`research_cluster_members` — a named session captures curated-pipeline step order/results, the custom aggregate result, scrape results, the analyze result, and the applied reasoning config, so the Research tab's step-through workflow can be paused and resumed, including across a full backend restart.
+
+---
+
+## 7. Quantum-Inspired Concepts in LLM Workflows
 
 Rather than abstract quantum physics definitions, here is what these concepts do in practice during LLM reasoning workflows, along with an example.
 

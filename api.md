@@ -147,6 +147,11 @@ Retrieves the details and status of a submitted task.
   }
   ```
 
+### `GET /api/v1/tasks`
+Lists all known tasks, newest first — including tasks restored from disk after a restart. A task that was `running` when the backend previously stopped is restored as a terminal `interrupted` status (never silently re-fired, never left occupying a concurrency slot forever).
+
+* **Response**: array of the same shape as `GET /api/v1/tasks/{task_id}`.
+
 ---
 
 ## 3. Quantum Wiki & Temporal Snapshot System
@@ -454,7 +459,89 @@ Deterministically compiles a placed quantum circuit from the Circuit Builder int
 
 ---
 
-## 8. Live WebSockets Connection
+## 8. Research Sessions & Cluster Board
+
+Disk-persisted, resumable research state. A session captures curated-pipeline step results, the custom aggregate result, scrape results, the on-command analyze result, the applied reasoning config, and its cluster board — everything needed to pause a research pass and resume it later, including after a full backend restart. Returns `503` if persistence is disabled (`MARVIS_PERSIST=0`).
+
+### `POST /api/v1/research/sessions`
+Creates a new named session.
+
+* **Request Body**: `{ "name": "APT29 Campaign Review", "reasoning_config": null }`
+* **Response**: the full session object (see `GET .../sessions/{id}` below), with empty `step_order`/`clusters`.
+
+### `GET /api/v1/research/sessions`
+Lists saved sessions as lightweight summaries — never the full step/scrape/analyze payloads.
+
+* **Response**:
+  ```json
+  [{ "session_id": "...", "name": "...", "step_count": 2, "cluster_count": 1, "created_at": "...", "updated_at": "..." }]
+  ```
+
+### `GET /api/v1/research/sessions/{session_id}`
+Loads the full session.
+
+* **Response**:
+  ```json
+  {
+    "session_id": "...", "name": "APT29 Campaign Review",
+    "step_order": ["mr-r3b00t/cyber_rss"],
+    "step_results": { "mr-r3b00t/cyber_rss": { "total": 42, "unique": 38, "groups": {}, "per_list": {}, "feed_entries": {}, "correlated_domains": {} } },
+    "custom_result": null, "scrape_results": {}, "analyze_result": null,
+    "reasoning_config": null, "filter_domain": null, "persist_flag": true,
+    "clusters": [{ "cluster_id": "...", "name": "Red Team", "color": "teal", "position": 0,
+                   "members": [{ "item_value": "https://x/y", "item_kind": "url", "note": null }] }],
+    "created_at": "...", "updated_at": "..."
+  }
+  ```
+
+### `PUT /api/v1/research/sessions/{session_id}`
+Partial update — only fields present in the request body are written.
+
+* **Request Body**: any subset of `name`, `reasoning_config`, `custom_result`, `scrape_results`, `analyze_result`, `filter_domain`, `persist_flag`.
+* **Response**: the updated full session.
+
+### `DELETE /api/v1/research/sessions/{session_id}`
+Deletes a session and cascades to its steps and clusters.
+
+### `POST /api/v1/research/sessions/{session_id}/steps`
+Durably records one curated-pipeline (or custom) step's result, upserting in place if that `source_label` was already run. `POST /api/v1/research/aggregate` also calls this automatically when both `session_id` and `use_default`+`source_label` are supplied — this endpoint exists for the custom-list path and direct use.
+
+* **Request Body**: `{ "source_label": "mr-r3b00t/cyber_rss", "result": { ... AggregateResult ... } }`
+* **Response**: `{ "step_order": [...], "step_index": 0 }`
+
+### `DELETE /api/v1/research/sessions/{session_id}/steps/{source_label}`
+Removes one step (e.g. to re-run it from scratch). Note: `source_label` may itself contain `/` (e.g. `mr-r3b00t/cyber_rss`), so this route uses a path-matching parameter — pass the label unencoded.
+
+* **Response**: `{ "step_order": [...] }`
+
+### `GET /api/v1/research/sessions/{session_id}/clusters`
+Lists the cluster board for a session.
+
+### `POST /api/v1/research/sessions/{session_id}/clusters`
+Creates a cluster.
+
+* **Request Body**: `{ "name": "Red Team", "color": "teal", "position": 0 }`
+
+### `PATCH /api/v1/research/clusters/{cluster_id}`
+Renames/recolors/reorders a cluster — all fields optional.
+
+### `DELETE /api/v1/research/clusters/{cluster_id}`
+Deletes a cluster and its memberships.
+
+### `POST /api/v1/research/clusters/{cluster_id}/members`
+Assigns a source (URL or domain) to a cluster — what a drag-and-drop onto a cluster column calls. Pass `from_cluster_id` to move an item between two clusters atomically in one request, instead of a delete-then-add pair that could half-fail and lose it.
+
+* **Request Body**: `{ "item_value": "https://x/y", "item_kind": "url", "from_cluster_id": null }`
+* **Response**: the refreshed cluster (with its current `members`).
+
+### `DELETE /api/v1/research/clusters/{cluster_id}/members`
+Removes a source from a cluster — what dropping it back on "Unassigned" calls.
+
+* **Parameters**: `item_value` (required query string)
+
+---
+
+## 9. Live WebSockets Connection
 
 ### `WS /ws/agents`
 Initiate a WebSocket handshake to stream system and agent loop event changes.

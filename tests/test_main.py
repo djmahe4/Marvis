@@ -228,5 +228,161 @@ class TestEndpoints(unittest.TestCase):
         self.assertEqual(res["description"], "Vulnerability description")
         self.assertEqual(len(res["diffs"]), 1)
 
+class TestResearchSessionEndpoints(unittest.TestCase):
+    """Sessions/clusters are DB-only (no in-memory mirror), so these tests
+    patch marvis.main's module-level session_store/cluster_store with real
+    stores pointed at a throwaway db, rather than relying on the app's
+    normal persistence-disabled test configuration."""
+
+    def setUp(self):
+        import os
+        import marvis.main as main_module
+        from marvis.knowledge.sessions import ResearchSessionStore, ClusterStore
+
+        self.db_path = "tests/test_session_endpoints.db"
+        self._original_session_store = main_module.session_store
+        self._original_cluster_store = main_module.cluster_store
+        main_module.session_store = ResearchSessionStore(db_path=self.db_path)
+        main_module.cluster_store = ClusterStore(db_path=self.db_path)
+
+    def tearDown(self):
+        import os
+        import marvis.main as main_module
+
+        main_module.session_store = self._original_session_store
+        main_module.cluster_store = self._original_cluster_store
+        if os.path.exists(self.db_path):
+            os.remove(self.db_path)
+
+    def test_create_list_load_session(self):
+        create_resp = client.post("/api/v1/research/sessions", json={"name": "My Session"})
+        self.assertEqual(create_resp.status_code, 200)
+        session_id = create_resp.json()["session_id"]
+
+        list_resp = client.get("/api/v1/research/sessions")
+        self.assertEqual(list_resp.status_code, 200)
+        self.assertEqual(len(list_resp.json()), 1)
+
+        load_resp = client.get(f"/api/v1/research/sessions/{session_id}")
+        self.assertEqual(load_resp.status_code, 200)
+        self.assertEqual(load_resp.json()["name"], "My Session")
+
+    def test_load_unknown_session_404(self):
+        response = client.get("/api/v1/research/sessions/does-not-exist")
+        self.assertEqual(response.status_code, 404)
+
+    def test_update_session_partial(self):
+        session_id = client.post("/api/v1/research/sessions", json={"name": "S"}).json()["session_id"]
+        response = client.put(
+            f"/api/v1/research/sessions/{session_id}",
+            json={"custom_result": {"unique": 4}},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["custom_result"], {"unique": 4})
+        self.assertEqual(response.json()["name"], "S")
+
+    def test_delete_session(self):
+        session_id = client.post("/api/v1/research/sessions", json={"name": "S"}).json()["session_id"]
+        response = client.delete(f"/api/v1/research/sessions/{session_id}")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(client.get(f"/api/v1/research/sessions/{session_id}").status_code, 404)
+
+    def test_save_and_delete_step(self):
+        session_id = client.post("/api/v1/research/sessions", json={"name": "S"}).json()["session_id"]
+        save_resp = client.post(
+            f"/api/v1/research/sessions/{session_id}/steps",
+            json={"source_label": "mr-r3b00t/cyber_rss", "result": {"unique": 3}},
+        )
+        self.assertEqual(save_resp.status_code, 200)
+        self.assertEqual(save_resp.json()["step_order"], ["mr-r3b00t/cyber_rss"])
+
+        delete_resp = client.delete(f"/api/v1/research/sessions/{session_id}/steps/mr-r3b00t/cyber_rss")
+        self.assertEqual(delete_resp.status_code, 200)
+        self.assertEqual(delete_resp.json()["step_order"], [])
+
+    def test_aggregate_autosaves_step_when_session_id_provided(self):
+        session_id = client.post("/api/v1/research/sessions", json={"name": "S"}).json()["session_id"]
+        with patch("marvis.knowledge.research.httpx.get") as mock_get:
+            mock_response = MagicMock()
+            mock_response.status_code = 200
+            mock_response.text = "https://example-blog.test/post-1\n"
+            mock_get.return_value = mock_response
+
+            response = client.post(
+                "/api/v1/research/aggregate",
+                json={
+                    "use_default": True,
+                    "source_label": "mr-r3b00t/cyber_rss",
+                    "session_id": session_id,
+                    "persist": False,
+                },
+            )
+        self.assertEqual(response.status_code, 200)
+
+        loaded = client.get(f"/api/v1/research/sessions/{session_id}").json()
+        self.assertEqual(loaded["step_order"], ["mr-r3b00t/cyber_rss"])
+        self.assertIn("example-blog.test", loaded["step_results"]["mr-r3b00t/cyber_rss"]["groups"])
+
+    def test_cluster_crud_and_membership(self):
+        session_id = client.post("/api/v1/research/sessions", json={"name": "S"}).json()["session_id"]
+        cluster_resp = client.post(
+            f"/api/v1/research/sessions/{session_id}/clusters", json={"name": "Red Team"}
+        )
+        self.assertEqual(cluster_resp.status_code, 200)
+        cluster_id = cluster_resp.json()["cluster_id"]
+
+        list_resp = client.get(f"/api/v1/research/sessions/{session_id}/clusters")
+        self.assertEqual(len(list_resp.json()), 1)
+
+        add_resp = client.post(
+            f"/api/v1/research/clusters/{cluster_id}/members",
+            json={"item_value": "https://x/y", "item_kind": "url"},
+        )
+        self.assertEqual(add_resp.status_code, 200)
+        self.assertEqual(len(add_resp.json()["members"]), 1)
+
+        rename_resp = client.patch(f"/api/v1/research/clusters/{cluster_id}", json={"name": "Renamed"})
+        self.assertEqual(rename_resp.json()["name"], "Renamed")
+
+        remove_resp = client.delete(
+            f"/api/v1/research/clusters/{cluster_id}/members", params={"item_value": "https://x/y"}
+        )
+        self.assertEqual(remove_resp.json()["members"], [])
+
+        delete_resp = client.delete(f"/api/v1/research/clusters/{cluster_id}")
+        self.assertEqual(delete_resp.status_code, 200)
+
+    def test_add_member_to_unknown_cluster_404(self):
+        response = client.post(
+            "/api/v1/research/clusters/does-not-exist/members",
+            json={"item_value": "https://x/y"},
+        )
+        self.assertEqual(response.status_code, 404)
+
+    def test_move_member_between_clusters(self):
+        session_id = client.post("/api/v1/research/sessions", json={"name": "S"}).json()["session_id"]
+        a = client.post(f"/api/v1/research/sessions/{session_id}/clusters", json={"name": "A"}).json()
+        b = client.post(f"/api/v1/research/sessions/{session_id}/clusters", json={"name": "B"}).json()
+        client.post(f"/api/v1/research/clusters/{a['cluster_id']}/members", json={"item_value": "https://x/y"})
+
+        move_resp = client.post(
+            f"/api/v1/research/clusters/{b['cluster_id']}/members",
+            json={"item_value": "https://x/y", "from_cluster_id": a["cluster_id"]},
+        )
+        self.assertEqual(move_resp.status_code, 200)
+        self.assertEqual(len(move_resp.json()["members"]), 1)
+
+        a_after = client.get(f"/api/v1/research/sessions/{session_id}/clusters").json()
+        a_cluster = [c for c in a_after if c["cluster_id"] == a["cluster_id"]][0]
+        self.assertEqual(a_cluster["members"], [])
+
+
+class TestListTasksEndpoint(unittest.TestCase):
+    def test_list_tasks_returns_all_known_tasks(self):
+        response = client.get("/api/v1/tasks")
+        self.assertEqual(response.status_code, 200)
+        self.assertIsInstance(response.json(), list)
+
+
 if __name__ == "__main__":
     unittest.main()

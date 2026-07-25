@@ -27,7 +27,7 @@ Converts a passive state machine into an active execution engine:
 - **Entangled Quantum Wiki**: A workspace database linking articles with quantum relationships.
 - **Grover-Enhanced Search**: Amplifies semantic retrieval keyword matches using Grover-inspired reflection-about-the-mean amplification.
 - **CVE v5 GitHub Fetcher**: Dynamic API parser fetching security entries directly from the official `cvelistV5` repository.
-- **Temporal Snapshot Timeline**: Preserves state timelines of the wiki, supporting complete environment rollbacks.
+- **Temporal Snapshot Timeline**: Preserves state timelines of the wiki, supporting complete environment rollbacks — persisted to disk, so rollback history survives a backend restart.
 
 ### 🔭 4. Research Aggregation, Feeds & Scraping
 - **Source-List Aggregator**: Fetches GitHub-hosted blog/feed lists (README/blob/tree/raw), extracts every referenced URL, dedupes, and groups the result by domain.
@@ -38,12 +38,19 @@ Converts a passive state machine into an active execution engine:
 - **Persistent Source Index**: Discovered sources are saved to a searchable SQLite index (`ResearchMemory`).
 - **On-Command Agentic Analysis**: A dedicated `Research Scout` agent synthesizes gathered sources only when explicitly triggered — never automatically — seeded by a reasoning-loop configuration (see below).
 
-### 🎨 5. React + TypeScript Glassmorphic Frontend
+### 💾 5. Disk Persistence, Sessions & Cluster Board
+Nearly every piece of state that used to live only in memory (curated-pipeline step progress, the wiki, temporal snapshots, the reasoning timeline, and the agent task queue) is now write-through persisted to SQLite and restored at boot:
+- **Resumable Research Sessions**: Curated-pipeline step results, custom aggregate results, scrape results, the on-command analyze result, and the applied reasoning config are saved under a named session, so you can pause a research pass and resume it later — even after a full restart.
+- **Cluster Board**: Drag sources (or domains) into user-named clusters to manually group them, independent of the automatic cross-list correlation — native HTML5 drag-and-drop, no extra frontend dependency.
+- **Crash-Safe Task Queue**: A task that was `RUNNING` when the backend died is restored as a terminal `INTERRUPTED` state on the next boot (never silently re-fired and never left stuck occupying a concurrency slot forever).
+- **Opt-in, zero risk to existing behavior**: every store is wired in via a `store=None`-by-default kwarg; set `MARVIS_PERSIST=0` to run fully in-memory, matching the original behavior exactly.
+
+### 🎨 6. React + TypeScript Glassmorphic Frontend
 A gorgeous dark-mode web app (`frontend/`) structured with:
 - **Wiki Search & CVE Tool**: Grover-boosted search interface, article creation, dynamic CVE database viewer, and timeline rewinder.
 - **Quantum Circuit Visualizer**: Graphical interface to place Hadamard (`H`), `CNOT`, and Pauli-X (`X`) gates on Qubits. "Measure / Collapse" compiles the circuit into a reasoning-loop configuration (branch count, entanglement strength, depth) instead of a simulated measurement, which can then be applied to Research analysis.
-- **Research Tab**: The source aggregator, curated-pipeline stepper, homepage scraper, and on-command AI analysis panel described above.
-- **Agent Queue Visualizer**: Real-time WebSocket timeline monitoring agent queues and task executions.
+- **Research Tab**: The source aggregator, curated-pipeline stepper, homepage scraper, on-command AI analysis panel, session manager, and cluster board described above.
+- **Agent Queue Visualizer**: Real-time WebSocket timeline monitoring agent queues and task executions (including restored/interrupted tasks via an initial REST fetch).
 - **Learning Analytics**: Bar charts tracking RPD usage and task statistics via Recharts.
 
 ---
@@ -53,20 +60,32 @@ A gorgeous dark-mode web app (`frontend/`) structured with:
 ### Prerequisites
 Make sure you have `uv` and `node` / `npm` installed.
 
-### 1. Set Environment Variables
+### Fastest path: `dev.py`
+A single script sets up `.env`, validates your config, installs frontend deps if missing, and boots both servers together with prefixed, streamed output:
+```bash
+uv sync
+uv run python dev.py
+```
+On first run this creates `.env.example` (if missing) and `.env` (copied from it) and warns if `GEMINI_API_KEY` isn't set yet. Fill in your keys in `.env` and re-run. Backend: `http://localhost:8000` (docs at `/docs`). Frontend: `http://localhost:5173`. Ctrl+C shuts down both cleanly, including uvicorn's `--reload` child process.
+
+### Manual path
+If you'd rather run each piece yourself:
+
+**1. Set environment variables** (or copy `.env.example` to `.env`):
 ```bash
 export GEMINI_API_KEY="your-primary-key"
 export GEMINI_API_KEY_SECONDARY="your-secondary-fallback-key" # Optional
+export GITHUB_TOKEN="your-github-token" # Optional, avoids aggressive GitHub API rate limits
 ```
 
-### 2. Run Backend
+**2. Run backend:**
 ```bash
 uv sync
 uv run uvicorn marvis.main:app --reload
 ```
 API Docs will be available at `http://localhost:8000/docs`.
 
-### 3. Run Frontend
+**3. Run frontend:**
 ```bash
 cd frontend
 npm install
@@ -74,11 +93,15 @@ npm run dev
 ```
 Open `http://localhost:5173` to access the Marvis workspace.
 
+### Disk persistence
+Everything (wiki, temporal snapshots, reasoning timeline, task queue, research sessions, clusters) is persisted to SQLite by default (`MARVIS_DB_PATH`, default `cve_memory.db`). Set `MARVIS_PERSIST=0` to run fully in-memory instead, matching the original pre-persistence behavior.
+
 ---
 
 ## Testing
 
 Run all unit and integration tests:
 ```bash
-uv run python -m unittest discover tests/
+uv run python -m pytest tests/
 ```
+Use `pytest`, not `unittest discover` — some test modules use bare pytest-style functions rather than `unittest.TestCase`, and `unittest discover` silently skips those.
