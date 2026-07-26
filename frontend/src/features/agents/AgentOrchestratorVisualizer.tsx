@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
-import { Activity, Terminal } from 'lucide-react';
-import { apiBase, wsBase } from '../../lib/api';
+import React, { useState, useEffect, useRef } from 'react';
+import { Activity, Terminal, RefreshCw } from 'lucide-react';
+import { apiBase} from '../../lib/api';
 
 interface Task {
   id: string;
@@ -10,83 +10,74 @@ interface Task {
 
 const AgentOrchestratorVisualizer: React.FC = () => {
   const [tasks, setTasks] = useState<Task[]>([]);
-  const [logs, setLogs] = useState<string[]>(['Agent system initialized...', 'Connecting to WebSocket...']);
+  const [logs, setLogs] = useState<string[]>(['Agent system initialized...']);
+  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const logContainerRef = useRef<HTMLDivElement>(null);
 
-  // Restored (including interrupted) tasks are only known to the backend
-  // via disk persistence at boot -- they never fire a WebSocket event, so
-  // this initial fetch is the only way they become visible here.
+  // Auto-scroll logs to bottom whenever logs update
   useEffect(() => {
-    let cancelled = false;
-    fetch(`${apiBase()}/api/v1/tasks`)
-      .then((res) => (res.ok ? res.json() : []))
-      .then((data: Array<{ task_id: string; status: Task['status']; payload?: { prompt?: string } }>) => {
-        if (cancelled) return;
-        const initial: Task[] = data.slice(0, 10).map((t) => ({
+    if (logContainerRef.current) {
+      logContainerRef.current.scrollTop = logContainerRef.current.scrollHeight;
+    }
+  }, [logs]);
+
+  // Autonomous task fetch function
+  const fetchTasks = async () => {
+    setIsRefreshing(true);
+    try {
+      const res = await fetch(`${apiBase()}/api/v1/tasks`);
+      if (res.ok) {
+        const data: Array<{ task_id: string; status: Task['status']; payload?: { prompt?: string } }> = await res.json();
+        const updated: Task[] = data.slice(0, 10).map((t) => ({
           id: t.task_id,
           status: t.status,
           payload: t.payload?.prompt || 'No payload',
         }));
-        setTasks(initial);
-      })
-      .catch(() => {
-        /* backend may not be reachable yet; WebSocket connection below will still be attempted */
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  useEffect(() => {
-    const wsUrl = `${wsBase()}/ws/agents`;
-
-    const socket = new WebSocket(wsUrl);
-
-    socket.onopen = () => {
-      setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] WebSocket connected to ${wsUrl}`].slice(-15));
-    };
-
-    socket.onmessage = (event) => {
-      try {
-        const data = JSON.parse(event.data);
-        if (data && data.task) {
-          const taskData = data.task;
-          const newTask: Task = {
-            id: taskData.task_id,
-            status: taskData.status,
-            payload: taskData.payload?.prompt || 'No payload'
-          };
-
-          setTasks(prev => {
-            const filtered = prev.filter(t => t.id !== newTask.id);
-            return [newTask, ...filtered].slice(0, 10);
-          });
-
-          setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] Event: ${data.type} (Task ID: ${newTask.id})`].slice(-15));
-        }
-      } catch (err) {
-        console.error('Error parsing WS message:', err);
+        setTasks(updated);
       }
-    };
+    } catch (err) {
+      /* network catch */
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
 
-    socket.onerror = () => {
-      setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] WebSocket Error`].slice(-15));
-    };
-
-    socket.onclose = () => {
-      setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] WebSocket connection closed`].slice(-15));
-    };
-
-    return () => {
-      socket.close();
-    };
+  // Initial fetch and autonomous polling every 4 seconds
+  useEffect(() => {
+    fetchTasks();
+    const interval = setInterval(fetchTasks, 4000);
+    return () => clearInterval(interval);
   }, []);
+
+  // Real-time WebSocket connection
+  useEffect(() => {
+  // 1. Fetch persistent logs from backend disk storage
+  fetch(`${apiBase()}/api/v1/logs?limit=30`)
+    .then((res) => res.json())
+    .then((historicalLogs: string[]) => {
+      if (Array.isArray(historicalLogs) && historicalLogs.length > 0) {
+        setLogs(historicalLogs);
+      }
+    })
+    .catch((err) => console.error("Failed to load persistent logs:", err));
+}, []);
 
   return (
     <div className="glass-panel p-6 rounded-xl h-full flex flex-col">
-      <h2 className="text-2xl font-bold mb-4 flex items-center gap-2">
-        <Activity className="w-6 h-6 text-green-400" />
-        Agent Orchestrator
-      </h2>
+      <div className="flex items-center justify-between mb-4">
+        <h2 className="text-2xl font-bold flex items-center gap-2">
+          <Activity className="w-6 h-6 text-green-400" />
+          Agent Orchestrator
+        </h2>
+        <button
+          onClick={fetchTasks}
+          className="p-2 rounded-lg bg-gray-800 hover:bg-gray-700 transition text-gray-400 hover:text-white flex items-center gap-1 text-xs"
+          title="Manual Refresh"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+          Auto-Syncing
+        </button>
+      </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 flex-1">
         <div>
@@ -115,9 +106,12 @@ const AgentOrchestratorVisualizer: React.FC = () => {
           <h3 className="text-lg font-semibold mb-3 flex items-center gap-2">
             <Terminal className="w-4 h-4" /> Live Logs
           </h3>
-          <div className="flex-1 bg-black/80 rounded-lg p-4 font-mono text-sm overflow-y-auto border border-gray-700">
+          <div
+            ref={logContainerRef}
+            className="flex-1 bg-black/80 rounded-lg p-4 font-mono text-sm overflow-y-auto border border-gray-700 max-h-80"
+          >
             {logs.map((log, i) => (
-              <div key={i} className="text-green-400 mb-1">{log}</div>
+              <div key={i} className="text-green-400 mb-1 leading-snug">{log}</div>
             ))}
           </div>
         </div>

@@ -10,6 +10,20 @@ from __future__ import annotations
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+import logging
+from logging.handlers import RotatingFileHandler
+
+# Configure logger to output both to Console and to marvis.log on disk
+log_formatter = logging.Formatter("%(asctime)s - %(levelname)s - %(message)s")
+
+# Rotating file handler (5 MB max size, keeps last 3 backup files)
+file_handler = RotatingFileHandler("marvis.log", maxBytes=5_000_000, backupCount=3)
+file_handler.setFormatter(log_formatter)
+file_handler.setLevel(logging.INFO)
+
+logger = logging.getLogger("marvis")
+logger.setLevel(logging.INFO)
+logger.addHandler(file_handler)
 
 # --- Re-exports for back-compat -------------------------------------------
 # tests/test_main.py imports `app, wiki, temporal_system, orchestrator` from
@@ -64,6 +78,7 @@ from marvis.api.deps import _require_cluster_store, _require_session_store
 from marvis.api.routers import (
     circuits,
     cve,
+    genai,
     ingest,
     personas,
     reasoning,
@@ -96,6 +111,7 @@ app.include_router(source_lists.router)
 app.include_router(ingest.router)
 app.include_router(study.router)
 app.include_router(personas.router)
+app.include_router(genai.router)
 
 
 @app.on_event("startup")
@@ -117,3 +133,23 @@ async def _kick_restored_task_scheduling() -> None:
 def health() -> dict[str, str]:
     """Simple health probe endpoint."""
     return {"status": "ok"}
+
+import os
+from fastapi import APIRouter
+
+router = APIRouter()
+
+@router.get("/api/v1/logs")
+def get_historical_logs(limit: int = 50) -> list[str]:
+    """Read the last N log lines from persistent marvis.log on disk."""
+    log_file = "marvis.log"
+    if not os.path.exists(log_file):
+        return ["Log file initialized. No logs recorded yet."]
+    
+    try:
+        with open(log_file, "r", encoding="utf-8") as f:
+            lines = f.readlines()
+            # Return last N lines trimmed
+            return [line.strip() for line in lines[-limit:]]
+    except Exception as e:
+        return [f"Failed to read logs: {e}"]

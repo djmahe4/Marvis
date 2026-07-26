@@ -207,6 +207,7 @@ def _build_orchestrator(store: TaskStore | None = None) -> TaskOrchestrator:
     """Create orchestrator with agent definitions sourced from personas
     (DB-backed when persistence is on, seed literals otherwise) and active
     client."""
+    global genai_client
     registry = _build_registry(persona_store)
 
     primary_key = os.environ.get("GEMINI_API_KEY") or "DUMMY_PRIMARY_KEY"

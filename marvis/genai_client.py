@@ -1,139 +1,362 @@
 import os
 import time
 import logging
+import threading
+from collections import deque
+from typing import Any, Deque, Dict, Optional, Tuple
+
 from google import genai
 from google.genai.errors import APIError
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(levelname)s - %(message)s",
+)
+
 
 class RateLimiter:
     """
-    Handles request per minute (RPM) and request per day (RPD) rate limiting.
+    Handles RPM, RPD and per-model TPM.
     """
-    def __init__(self, rpm: int = 15, rpd_limits: dict = None):
+
+    def __init__(
+        self,
+        rpm: int = 15,
+        # Global fallback TPM (used only when a model is not listed below)
+        default_tpm: int = 250_000,
+        tpm: Optional[int] = None,
+        rpd_limits: Optional[Dict[str, int]] = None,
+        tpm_limits: Optional[Dict[str, int]] = None,
+        window_seconds: float = 60.0,
+    ):
         self.rpm = rpm
-        self.rpd_limits = rpd_limits or {
+        self.default_tpm = tpm if tpm is not None else default_tpm
+        self.window = window_seconds
+        self.lock = threading.Lock()
+
+        # Requests-per-day limits (custom user limits take priority)
+        default_rpd = {
             "gemma-4-31b-it": 1500,
             "gemma-4-27b-a4b": 1500,
+            "gemini-3-flash": 20,
             "gemini-flash-3.1-lite": 500,
-            # Faster and more token-efficient than 3.1-lite; same RPD cap.
             "gemini-flash-3.5-lite": 500,
+            "gemini-2.5-flash": 20,
+            "gemini-2.5-flash-lite": 20,
         }
-        self.rpm_windows = {}  # model -> list of timestamps
-        self.rpd_counts = {}   # model -> int (requests today)
+        self.rpd_limits = {**default_rpd, **(rpd_limits or {})}
+
+        # Tokens-per-minute limits (custom user limits take priority)
+        default_tpm_limits = {
+            # Gemma family – tight limit
+            "gemma-4-31b-it": 16_000,
+            "gemma-4-27b-a4b": 16_000,
+
+            # Gemini Flash family – 250k
+            "gemini-2.5-flash": 250_000,
+            "gemini-2.5-flash-lite": 250_000,
+            "gemini-flash-3.1-lite": 250_000,
+            "gemini-flash-3.5-lite": 250_000,
+            "gemini-3-flash": 250_000,          # future-proof
+            "gemini-3.5-flash": 250_000,
+        }
+        self.tpm_limits = {**default_tpm_limits, **(tpm_limits or {})}
+
+        self.rpm_windows: Dict[str, Deque[float]] = {}
+        self.tpm_windows: Dict[str, Deque[Tuple[float, int]]] = {}
+        self.rpd_counts: Dict[str, int] = {}
         self.start_date = time.strftime("%Y-%m-%d")
 
-    def _reset_rpd_if_new_day(self):
+    def list_models(self) -> list[str]:
+        """Return a list of all models with specific RPD or TPM limits."""
+        return list(set(self.rpd_limits.keys()) | set(self.tpm_limits.keys()))
+
+    def _get_tpm_limit(self, model: str) -> int:
+        """Return the TPM limit for a specific model (falls back to default)."""
+        # Exact match first
+        if model in self.tpm_limits:
+            return self.tpm_limits[model]
+
+        # Simple prefix / family matching
+        model_lower = model.lower()
+        if "gemma" in model_lower:
+            return 16_000
+        if "flash" in model_lower:
+            return 250_000
+
+        return self.default_tpm
+
+    def _reset_rpd_if_new_day(self) -> None:
         current_date = time.strftime("%Y-%m-%d")
         if current_date != self.start_date:
             logging.info("New day detected. Resetting RPD counts.")
             self.rpd_counts = {}
             self.start_date = current_date
 
-    def check_and_wait(self, model: str):
-        self._reset_rpd_if_new_day()
-        
-        # Check RPD
-        limit = self.rpd_limits.get(model, 1500)
-        current_rpd = self.rpd_counts.get(model, 0)
-        if current_rpd >= limit:
-            raise ValueError(f"RPD limit of {limit} exceeded for model {model}")
-
-        # Check RPM
-        now = time.time()
+    def _prune_rpm(self, model: str, now: float) -> None:
         if model not in self.rpm_windows:
-            self.rpm_windows[model] = []
-        
-        # Keep only timestamps in the last 60 seconds
-        self.rpm_windows[model] = [t for t in self.rpm_windows[model] if now - t < 60]
-        
-        while len(self.rpm_windows[model]) >= self.rpm:
-            sleep_time = 60 - (now - self.rpm_windows[model][0])
-            if sleep_time > 0:
-                logging.warning(f"RPM limit ({self.rpm}) reached for {model}. Sleeping for {sleep_time:.2f} seconds.")
-                time.sleep(sleep_time)
+            self.rpm_windows[model] = deque()
+        while self.rpm_windows[model] and now - self.rpm_windows[model][0] >= self.window:
+            self.rpm_windows[model].popleft()
+
+    def _prune_tpm(self, model: str, now: float) -> None:
+        if model not in self.tpm_windows:
+            self.tpm_windows[model] = deque()
+        while self.tpm_windows[model] and now - self.tpm_windows[model][0][0] >= self.window:
+            self.tpm_windows[model].popleft()
+
+    def current_tpm(self, model: str) -> int:
+        if model not in self.tpm_windows:
+            return 0
+        return sum(tokens for _, tokens in self.tpm_windows[model])
+
+    def current_rpm(self, model: str) -> int:
+        if model not in self.rpm_windows:
+            return 0
+        return len(self.rpm_windows[model])
+
+    def current_rpd(self, model: str) -> int:
+        return self.rpd_counts.get(model, 0)
+
+    def check_and_wait(self, model: str, estimated_tokens: int = 0) -> None:
+        while True:
+            with self.lock:
+                self._reset_rpd_if_new_day()
+
+                # RPD check
+                limit = self.rpd_limits.get(model, 1500)
+                if self.rpd_counts.get(model, 0) >= limit:
+                    raise ValueError(
+                        f"RPD limit of {limit} exceeded for model {model}"
+                    )
+
+                now = time.time()
+                tpm_limit = self._get_tpm_limit(model)
+
+                self._prune_rpm(model, now)
+                self._prune_tpm(model, now)
+                tokens_in_window = self.current_tpm(model)
+
+                sleep_for = 0.0
+                if len(self.rpm_windows[model]) >= self.rpm:
+                    sleep_for = self.window - (now - self.rpm_windows[model][0])
+                elif tokens_in_window + estimated_tokens > tpm_limit:
+                    if self.tpm_windows[model]:
+                        oldest_ts, _ = self.tpm_windows[model][0]
+                        sleep_for = self.window - (now - oldest_ts) + 0.05
+
+                if sleep_for <= 0:
+                    break
+
+            logging.warning(
+                f"Rate limit hit for {model}. Sleeping {sleep_for:.2f}s"
+            )
+            time.sleep(sleep_for)
+
+    def record_request(self, model: str, tokens_used: int = 0) -> None:
+        with self.lock:
             now = time.time()
-            self.rpm_windows[model] = [t for t in self.rpm_windows[model] if now - t < 60]
+            self._prune_rpm(model, now)
+            self._prune_tpm(model, now)
 
-    def record_request(self, model: str):
-        now = time.time()
-        if model not in self.rpm_windows:
-            self.rpm_windows[model] = []
-        self.rpm_windows[model].append(now)
-        self.rpd_counts[model] = self.rpd_counts.get(model, 0) + 1
-        logging.info(f"Request recorded for {model}. RPD count: {self.rpd_counts[model]}/{self.rpd_limits.get(model)}")
+            self.rpm_windows[model].append(now)
+            if tokens_used > 0:
+                self.tpm_windows[model].append((now, tokens_used))
 
+            self.rpd_counts[model] = self.rpd_counts.get(model, 0) + 1
+
+            tpm_limit = self._get_tpm_limit(model)
+            logging.info(
+                f"Recorded {model}: "
+                f"RPD={self.rpd_counts[model]}/{self.rpd_limits.get(model, '?')} | "
+                f"RPM={len(self.rpm_windows[model])}/{self.rpm} | "
+                f"TPM≈{self.current_tpm(model):,}/{tpm_limit:,}"
+            )
 
 class GenAIClient:
     """
-    Rate-limited Google GenAI client with key rotation fallback and retry backoff.
+    Rate-limited Google GenAI client with:
+    - RPM / RPD / TPM enforcement
+    - Automatic token counting
+    - Key rotation
+    - Exponential backoff
+    - Full non-streaming responses
     """
-    def __init__(self, primary_key: str = None, secondary_key: str = None, rpm: int = 15, rpd_limits: dict = None):
-        self.primary_key = primary_key or os.environ.get("GEMINI_API_KEY")
+
+    def __init__(
+        self,
+        primary_key: Optional[str] = None,
+        secondary_key: Optional[str] = None,
+        rpm: int = 15,
+        tpm: Optional[int] = None,
+        default_tpm: int = 250_000,
+        tpm_limits: Optional[Dict[str, int]] = None,
+        rpd_limits: Optional[Dict[str, int]] = None,
+    ):
+        self.primary_key = primary_key or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
         self.secondary_key = secondary_key or os.environ.get("GEMINI_API_KEY_SECONDARY")
         self.current_key = self.primary_key
-        self.rate_limiter = RateLimiter(rpm=rpm, rpd_limits=rpd_limits)
-        
+
         if not self.current_key:
-            raise ValueError("No primary API key provided. Please set GEMINI_API_KEY or pass it.")
-        
+            raise ValueError(
+                "No API key found. Set GEMINI_API_KEY / GOOGLE_API_KEY "
+                "or pass primary_key=..."
+            )
+
+        eff_tpm = tpm if tpm is not None else default_tpm
+        self.rate_limiter = RateLimiter(
+            rpm=rpm,
+            default_tpm=eff_tpm,
+            tpm=eff_tpm,
+            rpd_limits=rpd_limits,
+            tpm_limits=tpm_limits,
+        )
         self._init_client()
 
-    def _init_client(self):
-        # Mask the key for logging safely
-        masked = self.current_key[:6] + "..." + self.current_key[-4:] if self.current_key else "None"
-        logging.info(f"Initializing Client with key: {masked}")
+    def _init_client(self) -> None:
+        masked = (
+            f"{self.current_key[:6]}...{self.current_key[-4:]}"
+            if self.current_key
+            else "None"
+        )
+        logging.info(f"Initializing GenAI client with key: {masked}")
         self.client = genai.Client(api_key=self.current_key)
 
     def rotate_key(self) -> bool:
-        """
-        Rotates to secondary key if primary is active and secondary is configured.
-        Returns True if rotated successfully.
-        """
+        """Switch between primary ↔ secondary. Returns True if a switch occurred."""
         if self.secondary_key and self.current_key == self.primary_key:
-            logging.warning("Primary key failed. Switching to secondary API key.")
+            logging.warning("Primary key failed – switching to secondary key")
             self.current_key = self.secondary_key
             self._init_client()
             return True
-        elif self.primary_key and self.current_key == self.secondary_key:
-            logging.warning("Secondary key failed/finished. Switching back to primary API key.")
+        if self.primary_key and self.current_key == self.secondary_key:
+            logging.warning("Secondary key failed – switching back to primary key")
             self.current_key = self.primary_key
             self._init_client()
             return True
         return False
 
-    def generate_content(self, model: str, contents, **kwargs):
+    def count_tokens(self, model: str, contents: Any) -> int:
+        """Accurate token count via the official API."""
+        try:
+            result = self.client.models.count_tokens(model=model, contents=contents)
+            total = getattr(result, "total_tokens", None)
+            if isinstance(total, int):
+                return total
+            if isinstance(total, str) and total.isdigit():
+                return int(total)
+            if isinstance(contents, str):
+                return max(1, len(contents) // 4)
+            return 500
+        except Exception as e:
+            logging.warning(f"count_tokens failed ({e}) – using rough estimate")
+            if isinstance(contents, str):
+                return max(1, len(contents) // 4)
+            return 500  # safe fallback
+
+    def current_tpm(self, model: str) -> int:
+        if self.rate_limiter:
+            return self.rate_limiter.current_tpm(model)
+        else:
+            return 0
+    def current_rpm(self, model: str) -> int:
+        if self.rate_limiter:
+            return self.rate_limiter.current_rpm(model)
+        else:
+            return 0
+    def current_rpd(self, model: str) -> int:
+        if self.rate_limiter:
+            return self.rate_limiter.current_rpd(model)
+        else:
+            return 0
+    def list_models(self) -> list[str]:
+        """List initialized models."""
+        try:
+            return self.rate_limiter.list_models()
+        except Exception as e:
+            logging.error(f"list_models failed: {e}")
+            return []
+
+    def generate_content(
+        self,
+        model: str,
+        contents: Any,
+        max_retries: int = 3,
+        **kwargs,
+    ):
         """
-        Call generate_content respecting RPM/RPD with retry and key rotation logic.
+        Non-streaming generate_content with full rate-limit protection.
+
+        Returns the complete GenerateContentResponse object.
         """
-        self.rate_limiter.check_and_wait(model)
-        
-        retries = 3
-        backoff = 5.0  # Wait time in seconds
-        
-        while retries > 0:
+        # 1. Estimate tokens up-front (helps TPM budgeting)
+        estimated_tokens = self.count_tokens(model, contents)
+        if not isinstance(estimated_tokens, int):
+            estimated_tokens = 500
+
+        # 2. Wait until RPM + TPM allow us
+        self.rate_limiter.check_and_wait(model, estimated_tokens=estimated_tokens)
+
+        backoff = 4.0
+        last_exception: Optional[Exception] = None
+
+        for attempt in range(1, max_retries + 1):
             try:
-                self.rate_limiter.record_request(model)
                 response = self.client.models.generate_content(
                     model=model,
                     contents=contents,
-                    **kwargs
+                    **kwargs,
                 )
+
+                # Prefer real usage from the response; fall back to estimate
+                tokens_used = estimated_tokens
+                if hasattr(response, "usage_metadata") and response.usage_metadata:
+                    um = response.usage_metadata
+                    total_cnt = getattr(um, "total_token_count", None)
+                    if isinstance(total_cnt, int):
+                        tokens_used = total_cnt
+                    elif isinstance(total_cnt, str) and total_cnt.isdigit():
+                        tokens_used = int(total_cnt)
+
+                # Record only after success
+                self.rate_limiter.record_request(model, tokens_used=tokens_used)
                 return response
+
             except Exception as e:
-                logging.error(f"Request failed using key ...{self.current_key[-4:] if self.current_key else 'None'}: {e}")
-                
-                # Check if we can fall back to secondary key
+                last_exception = e
+                logging.error(
+                    f"Request failed (attempt {attempt}/{max_retries}) "
+                    f"key=...{self.current_key[-4:] if self.current_key else '?'}: {e}"
+                )
+
+                # Key rotation first
                 if self.rotate_key():
-                    logging.info("Retrying request with fallback key...")
                     continue
-                
-                # Otherwise, wait and retry
-                retries -= 1
-                if retries > 0:
-                    logging.warning(f"Waiting {backoff} seconds before retrying...")
+
+                # Then exponential backoff
+                if attempt < max_retries:
+                    logging.warning(f"Backing off {backoff:.1f}s …")
                     time.sleep(backoff)
-                    backoff *= 2.0
+                    backoff = min(backoff * 2, 60.0)
                 else:
-                    logging.error("All retries and keys exhausted.")
-                    raise e
+                    break
+
+        logging.error("All retries and keys exhausted")
+        raise last_exception or RuntimeError("generate_content failed")
+
+
+# ---------------------------------------------------------------------------
+# Quick standalone test
+# ---------------------------------------------------------------------------
+# if __name__ == "__main__":
+#     client = GenAIClient(rpm=15, tpm=250_000)   # adjust to your real limits
+
+#     resp = client.generate_content(
+#         model="gemini-3.1-flash-lite",
+#         contents="Explain the difference between RPM, RPD and TPM in one short paragraph.",
+#     )
+#     print("\n=== Response ===")
+#     print(resp.text)
+#     print("\n=== Usage ===")
+#     if hasattr(resp, "usage_metadata"):
+#         print(resp.usage_metadata)
