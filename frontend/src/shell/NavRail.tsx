@@ -1,6 +1,6 @@
 import React from 'react';
 import { NavLink } from 'react-router-dom';
-import { BookOpen, Cpu, Telescope, Users, BarChart3 } from 'lucide-react';
+import { BookOpen, Cpu, Telescope, Users, BarChart3, Inbox, Library } from 'lucide-react';
 
 interface NavItem {
   to: string;
@@ -10,12 +10,13 @@ interface NavItem {
 }
 
 // Order mirrors the plan's spine: Ingest -> Sources -> Personas -> Circuits
-// -> Research -> Knowledge. Ingest/Sources/Personas/Home are phase-9 screens;
-// only routes with a real screen this phase are listed, plus /agents and
-// /analytics which already existed as tabs.
+// -> Research -> Knowledge, plus /agents and /analytics.
 const NAV_ITEMS: NavItem[] = [
+  { to: '/ingest', label: 'Ingest', icon: <Inbox className="w-5 h-5" />, accent: 'blue' },
+  { to: '/sources', label: 'Sources', icon: <Library className="w-5 h-5" />, accent: 'blue' },
+  { to: '/personas', label: 'Personas', icon: <Users className="w-5 h-5" />, accent: 'purple' },
+  { to: '/circuits', label: 'Circuits', icon: <Cpu className="w-5 h-5" />, accent: 'green' },
   { to: '/research', label: 'Research', icon: <Telescope className="w-5 h-5" />, accent: 'teal' },
-  { to: '/circuits', label: 'Circuit Builder', icon: <Cpu className="w-5 h-5" />, accent: 'green' },
   { to: '/knowledge', label: 'Wiki & CVE', icon: <BookOpen className="w-5 h-5" />, accent: 'blue' },
   { to: '/agents', label: 'Agents', icon: <Users className="w-5 h-5" />, accent: 'purple' },
   { to: '/analytics', label: 'Analytics', icon: <BarChart3 className="w-5 h-5" />, accent: 'purple' },
@@ -32,7 +33,7 @@ export const NavRail: React.FC = () => (
   <aside className="w-64 glass-panel border-r border-white/10 flex flex-col">
     <div className="p-6">
       <h1 className="text-2xl font-extrabold bg-clip-text text-transparent bg-gradient-to-r from-purple-400 to-blue-400 tracking-tight">
-        NEXUS
+        MARVIS
       </h1>
       <p className="text-xs text-gray-500 uppercase tracking-widest mt-1">Control Center</p>
     </div>

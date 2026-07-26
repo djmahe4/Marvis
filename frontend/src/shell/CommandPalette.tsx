@@ -12,8 +12,12 @@ interface Command {
 // later phase (per the plan, this is sufficient for Phase 7).
 const COMMANDS: Command[] = [
   { label: 'Home', to: '/' },
+  { label: 'Ingest', to: '/ingest' },
+  { label: 'Sources', to: '/sources' },
+  { label: 'Personas', to: '/personas' },
+  { label: 'Circuits', to: '/circuits' },
+  { label: 'Circuit Builder (classic)', to: '/circuits/legacy' },
   { label: 'Research', to: '/research' },
-  { label: 'Circuit Builder', to: '/circuits' },
   { label: 'Wiki & CVE', to: '/knowledge' },
   { label: 'Agents', to: '/agents' },
   { label: 'Analytics', to: '/analytics' },

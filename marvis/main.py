@@ -65,6 +65,7 @@ from marvis.api.routers import (
     circuits,
     cve,
     ingest,
+    personas,
     reasoning,
     research,
     sessions,
@@ -94,6 +95,7 @@ app.include_router(sessions.router)
 app.include_router(source_lists.router)
 app.include_router(ingest.router)
 app.include_router(study.router)
+app.include_router(personas.router)
 
 
 @app.on_event("startup")

@@ -223,6 +223,80 @@ class IngestDispatchRequest(BaseModel):
     topic: str | None = None
 
 
+class CreatePersonaRequest(BaseModel):
+    """Input payload for creating a user-authored persona."""
+
+    name: str
+    model: str
+    system_prompt: str = ""
+    capabilities: list[str] = Field(default_factory=list)
+    requests_per_minute: int = 15
+    requests_per_day: int = 1500
+    color: str | None = None
+
+
+class UpdatePersonaRequest(BaseModel):
+    """Partial update of a persona's editable fields."""
+
+    name: str | None = None
+    model: str | None = None
+    system_prompt: str | None = None
+    capabilities: list[str] | None = None
+    requests_per_minute: int | None = None
+    requests_per_day: int | None = None
+    color: str | None = None
+    archived: bool | None = None
+
+
+class ForkPersonaRequest(BaseModel):
+    """Input payload for forking a (seed) persona into an editable copy."""
+
+    new_name: str
+
+
+class SavePersonaBeliefRequest(BaseModel):
+    """Input payload for manually injecting/updating a persona belief."""
+
+    key: str
+    value: object = None
+    confidence: float = 0.5
+    source: str | None = None
+
+
+class CreateCircuitRequest(BaseModel):
+    """Input payload for creating a persisted circuit."""
+
+    name: str
+    description: str | None = None
+    qubit_count: int = 3
+    gates: list[GateOpRequest] = Field(default_factory=list)
+    bindings: dict[str, str] = Field(default_factory=dict)
+
+
+class UpdateCircuitRequest(BaseModel):
+    """Partial update of a persisted circuit's editable fields."""
+
+    name: str | None = None
+    description: str | None = None
+    qubit_count: int | None = None
+    gates: list[GateOpRequest] | None = None
+    bindings: dict[str, str] | None = None
+
+
+class AttachCircuitRequest(BaseModel):
+    """Input payload for attaching a circuit to a persona and/or session."""
+
+    persona_id: str | None = None
+    session_id: str | None = None
+
+
+class RunCircuitRequest(BaseModel):
+    """Input payload for executing a persisted circuit via `run_circuit`."""
+
+    prompt: str = "Analyze this topic"
+    urls: list[str] = Field(default_factory=list)
+
+
 class AddClusterMemberRequest(BaseModel):
     """Input payload for dropping a source onto a cluster. `from_cluster_id`
     makes a drag between two clusters a single atomic request instead of a

@@ -113,6 +113,14 @@ def get_study_store():
     return resolve("study_store")
 
 
+def get_persona_store():
+    return resolve("persona_store")
+
+
+def get_circuit_store():
+    return resolve("circuit_store")
+
+
 def _require_session_store():
     """Return the session store, or 503 when persistence is switched off."""
     store = get_session_store()
@@ -148,6 +156,22 @@ def _require_ingest_store():
 def _require_study_store():
     """Return the study store, or 503 when persistence is switched off."""
     store = get_study_store()
+    if store is None:
+        raise HTTPException(status_code=503, detail=_PERSIST_DISABLED_DETAIL)
+    return store
+
+
+def _require_persona_store():
+    """Return the persona store, or 503 when persistence is switched off."""
+    store = get_persona_store()
+    if store is None:
+        raise HTTPException(status_code=503, detail=_PERSIST_DISABLED_DETAIL)
+    return store
+
+
+def _require_circuit_store():
+    """Return the circuit store, or 503 when persistence is switched off."""
+    store = get_circuit_store()
     if store is None:
         raise HTTPException(status_code=503, detail=_PERSIST_DISABLED_DETAIL)
     return store
