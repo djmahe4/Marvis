@@ -3,7 +3,7 @@
 // cards with an Adopt/Fork action (plan's "Seeds render as examples").
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Users, Plus } from 'lucide-react';
+import { Users, Plus, Eye } from 'lucide-react';
 import Panel from '../../ui/Panel';
 import Button from '../../ui/Button';
 import Badge from '../../ui/Badge';
@@ -13,6 +13,7 @@ import Field from '../../ui/Field';
 import Spinner from '../../ui/Spinner';
 import EmptyState from '../../ui/EmptyState';
 import ErrorState from '../../ui/ErrorState';
+import type { Persona } from '../../types';
 import { usePersonas, useForkPersona, useCreatePersona } from './hooks';
 
 export const PersonaGallery: React.FC = () => {
@@ -21,6 +22,7 @@ export const PersonaGallery: React.FC = () => {
   const forkMutation = useForkPersona();
   const createMutation = useCreatePersona();
   const [createOpen, setCreateOpen] = useState(false);
+  const [previewPersona, setPreviewPersona] = useState<Persona | null>(null);
   const [name, setName] = useState('');
   const [model, setModel] = useState('gemini-2.0-flash');
 
@@ -82,6 +84,9 @@ export const PersonaGallery: React.FC = () => {
               ))}
             </div>
             <div className="flex gap-2 mt-auto pt-2">
+              <Button onClick={() => setPreviewPersona(persona)}>
+                <Eye className="w-3.5 h-3.5 inline mr-1" /> Preview Prompt
+              </Button>
               {persona.is_seed ? (
                 <Button onClick={() => handleFork(persona.persona_id, persona.name)}>Adopt / Fork</Button>
               ) : (
@@ -91,6 +96,38 @@ export const PersonaGallery: React.FC = () => {
           </Panel>
         ))}
       </div>
+
+      {/* Prompt Preview Modal */}
+      <Modal open={!!previewPersona} onClose={() => setPreviewPersona(null)} title={previewPersona ? `Persona Prompt: ${previewPersona.name}` : ''}>
+        {previewPersona && (
+          <div className="space-y-4">
+            <div className="flex items-center gap-2 text-xs text-gray-400">
+              <span>Model: <strong className="text-gray-200">{previewPersona.model}</strong></span>
+              <span>•</span>
+              <span>Type: <strong className="text-gray-200">{previewPersona.is_seed ? 'Seed Persona' : 'User Persona'}</strong></span>
+            </div>
+            <div>
+              <label className="text-xs font-semibold text-gray-400 mb-1 block">System Prompt</label>
+              <pre className="text-xs text-gray-200 bg-gray-900/80 p-3 rounded border border-gray-700 font-mono whitespace-pre-wrap max-h-96 overflow-y-auto">
+                {previewPersona.system_prompt || 'No system prompt specified.'}
+              </pre>
+            </div>
+            {previewPersona.capabilities.length > 0 && (
+              <div>
+                <label className="text-xs font-semibold text-gray-400 mb-1 block">Capabilities</label>
+                <div className="flex flex-wrap gap-1">
+                  {previewPersona.capabilities.map((cap) => (
+                    <Badge key={cap} color="purple">{cap}</Badge>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div className="flex justify-end pt-2">
+              <Button onClick={() => setPreviewPersona(null)}>Close</Button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="New persona">
         <div className="space-y-4">

@@ -233,6 +233,10 @@ class CreatePersonaRequest(BaseModel):
     requests_per_minute: int = 15
     requests_per_day: int = 1500
     color: str | None = None
+    # None (default) = automatic: only compress under TPM pressure (see
+    # GenAIClient.generate_content). A value = always compress this
+    # persona's prompts at that temperature.
+    compression_temperature: float | None = None
 
 
 class UpdatePersonaRequest(BaseModel):
@@ -246,6 +250,7 @@ class UpdatePersonaRequest(BaseModel):
     requests_per_day: int | None = None
     color: str | None = None
     archived: bool | None = None
+    compression_temperature: float | None = None
 
 
 class ForkPersonaRequest(BaseModel):

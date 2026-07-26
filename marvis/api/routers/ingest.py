@@ -12,7 +12,7 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
 import marvis.main as main_module
-from marvis.api.deps import _require_ingest_store, _require_source_list_store
+from marvis.api.deps import _require_circuit_store, _require_ingest_store, _require_source_list_store
 from marvis.api.schemas import IngestDispatchRequest
 
 router = APIRouter()
@@ -126,6 +126,15 @@ def dispatch_ingest_item(ingest_id: str, request: IngestDispatchRequest) -> dict
         return updated
 
     if request.action == "seed_circuit":
-        raise HTTPException(status_code=501, detail="seed_circuit dispatch is not implemented yet")
+        _require_circuit_store()
+        name = item.get("title") or item.get("url") or f"Circuit from ingest {ingest_id}"
+        description = item.get("body") or item.get("url")
+        return main_module.circuit_store.create_circuit(
+            name=f"Ingest: {name}"[:120],
+            description=description,
+            qubit_count=1,
+            gates=[{"gate": "H", "qubit": 0, "column": 0}],
+            bindings={},
+        )
 
     raise HTTPException(status_code=400, detail=f"Unknown action: {request.action}")

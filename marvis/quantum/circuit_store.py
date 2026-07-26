@@ -65,6 +65,40 @@ class CircuitStore:
             "updated_at": row["updated_at"],
         }
 
+    def seed_defaults(self, circuits: list[dict]) -> int:
+        """INSERT OR IGNORE by name -- idempotent across repeated calls, same
+        pattern as PersonaStore.seed_defaults. `circuits` entries look like
+        `{"name", "description", "qubit_count", "gates", "bindings"}`."""
+        conn = sqlite3.connect(self.db_path)
+        conn.row_factory = sqlite3.Row
+        inserted = 0
+        try:
+            existing_names = {
+                row["name"] for row in conn.execute("SELECT name FROM circuits WHERE is_seed = 1")
+            }
+            for circuit in circuits:
+                if circuit["name"] in existing_names:
+                    continue
+                circuit_id = str(uuid4())
+                conn.execute(
+                    """INSERT INTO circuits
+                           (circuit_id, name, description, qubit_count, gates, bindings, is_seed)
+                       VALUES (?, ?, ?, ?, ?, ?, 1)""",
+                    (
+                        circuit_id,
+                        circuit["name"],
+                        circuit.get("description"),
+                        circuit.get("qubit_count", 3),
+                        json.dumps(circuit.get("gates", [])),
+                        json.dumps(circuit.get("bindings", {})),
+                    ),
+                )
+                inserted += 1
+            conn.commit()
+        finally:
+            conn.close()
+        return inserted
+
     def list_circuits(self, session_id: str | None = None, persona_id: str | None = None) -> list[dict]:
         conn = sqlite3.connect(self.db_path)
         try:

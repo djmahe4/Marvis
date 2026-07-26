@@ -61,6 +61,9 @@ export interface Persona {
   color: string | null;
   is_seed: boolean;
   archived: boolean;
+  // null = automatic (compress only under TPM pressure); a value = always
+  // compress this persona's prompts at that temperature.
+  compression_temperature: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -94,12 +97,21 @@ export interface PersonaCompetence {
 }
 
 // --- marvis/quantum/circuit.py / circuit_store.py ---
+// The full 16-symbol palette. H/X/CNOT(alias CX)/MEASURE/RY keep their
+// original semantics; everything else is additive (see circuit.py).
+export type GateName =
+  | 'H' | 'X' | 'Y' | 'Z'
+  | 'RX' | 'RY' | 'RZ'
+  | 'S' | 'SDG' | 'T' | 'TDG'
+  | 'CNOT' | 'CX' | 'CZ' | 'SWAP'
+  | 'MEASURE' | 'BARRIER';
+
 export interface GateOp {
-  gate: 'H' | 'X' | 'CNOT' | 'MEASURE' | 'RY' | 'SWAP' | 'BARRIER';
+  gate: GateName;
   qubit: number;
   column: number;
-  target: number | null;
-  param: number | null;
+  target: number | null; // CNOT/CX/CZ/SWAP target
+  param: number | null; // RX/RY/RZ angle, 0..1
   label: string | null;
 }
 

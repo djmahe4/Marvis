@@ -74,7 +74,12 @@ async def run_circuit(
         task_ids.append(task.task_id)
 
     entanglement_pairs = compiled.get("entanglement_pairs", [])
-    ry_gates = compiled.get("ry_gates", [])  # optional, populated by callers that track them
+    ry_gates = compiled.get("ry_gates", [])
+    rx_gates = compiled.get("rx_gates", [])
+    rz_gates = compiled.get("rz_gates", [])
+    phase_gates = compiled.get("phase_gates", [])
+    swap_columns = compiled.get("swap_columns", [])
+    barrier_columns = set(compiled.get("barrier_columns", []))
     measurement_columns = set(compiled.get("measurement_columns", []))
     requires_hitl = bool(compiled.get("requires_hitl"))
     base_strength = compiled.get("entanglement_strength", 0.1)
@@ -82,6 +87,7 @@ async def run_circuit(
     depth = max(1, int(compiled.get("reasoning_depth", 1)))
     step = 2
     halted = False
+    column = -1
     for column in range(depth):
         pairs_here = [pair for pair in entanglement_pairs if pair.get("column") == column] or None
         branches = quantum_loop.entanglement(
@@ -91,15 +97,36 @@ async def run_circuit(
             entanglement_strength=base_strength,
             pairs=pairs_here,
         )
+        for rx in rx_gates:
+            if rx.get("column") == column:
+                branches = quantum_loop.apply_rx(branches, rx["qubit"], rx.get("param", 0.5))
         for ry in ry_gates:
             if ry.get("column") == column:
                 branches = quantum_loop.apply_ry(branches, ry["qubit"], ry.get("param", 0.5))
+        for rz in rz_gates:
+            if rz.get("column") == column:
+                delta = (rz.get("param", 0.5) - 0.5) * 2
+                branches = quantum_loop.apply_phase(branches, rz["qubit"], delta)
+        for phase in phase_gates:
+            if phase.get("column") == column:
+                branches = quantum_loop.apply_phase(branches, phase["qubit"], phase.get("delta", 0.0))
+        for swap in swap_columns:
+            if swap.get("column") == column and swap.get("a") is not None and swap.get("b") is not None:
+                branches = quantum_loop.swap_lanes(branches, swap["a"], swap["b"])
 
         reasoning_sessions[session_id] = {"step": step, "branches": branches}
         await ws_hub.broadcast(
             {"type": "circuit_entanglement", "session_id": session_id, "column": column}
         )
         step += 1
+
+        if column in barrier_columns:
+            branches = quantum_loop.barrier(branches, step)
+            reasoning_sessions[session_id] = {"step": step, "branches": branches}
+            await ws_hub.broadcast(
+                {"type": "circuit_barrier", "session_id": session_id, "column": column}
+            )
+            step += 1
 
         if column in measurement_columns:
             requires_hitl = True

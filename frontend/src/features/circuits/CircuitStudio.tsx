@@ -1,20 +1,23 @@
 // frontend/src/features/circuits/CircuitStudio.tsx
 // /circuits/:id -- THE REAL GATE GRID. Add/remove qubits, drag gates onto
-// (qubit, column) cells, bind each lane to a persona, draw the CNOT
-// control->target link, delete gates, save, attach, and show the compiled
-// lanes[] breakdown. Reuses lib/dnd.ts's DRAG_MIME_TYPE/DragEnterCounter
-// pattern established by ClusterBoard.
+// (qubit, column) cells, bind each lane to a persona, draw the CNOT/CZ/SWAP
+// control->target link, delete gates, save, attach, preview a bound
+// persona's system prompt, and show the compiled lanes[] breakdown plus a
+// live Mermaid reasoning graph. Reuses lib/dnd.ts's
+// DRAG_MIME_TYPE/DragEnterCounter pattern established by ClusterBoard.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Plus, Minus, Save, Play } from 'lucide-react';
+import { Plus, Minus, Save, Play, Eye } from 'lucide-react';
 import Panel from '../../ui/Panel';
 import Button from '../../ui/Button';
 import Input from '../../ui/Input';
 import Select from '../../ui/Select';
 import Badge from '../../ui/Badge';
 import Spinner from '../../ui/Spinner';
+import Modal from '../../ui/Modal';
+import MermaidDiagram from '../../ui/MermaidDiagram';
 import { DRAG_MIME_TYPE, DragEnterCounter } from '../../lib/dnd';
-import type { GateOp, ReasoningConfig } from '../../types';
+import type { GateOp, GateName, ReasoningConfig } from '../../types';
 import { usePersonas } from '../personas/hooks';
 import { useWorkspace } from '../../shell/WorkspaceContext';
 import {
@@ -25,8 +28,26 @@ import {
   useCompileCircuitV2,
 } from './hooks';
 
-const GATE_TYPES: GateOp['gate'][] = ['H', 'X', 'CNOT', 'MEASURE', 'RY', 'SWAP', 'BARRIER'];
+// Grouped so the palette reads as single-qubit / rotation / phase /
+// two-qubit / control, matching the gate semantics table in circuit.py.
+const GATE_GROUPS: Array<{ label: string; gates: GateName[] }> = [
+  { label: 'Single-qubit', gates: ['H', 'X', 'Y', 'Z'] },
+  { label: 'Rotation', gates: ['RX', 'RY', 'RZ'] },
+  { label: 'Phase', gates: ['S', 'SDG', 'T', 'TDG'] },
+  { label: 'Two-qubit', gates: ['CNOT', 'CZ', 'SWAP'] },
+  { label: 'Control', gates: ['MEASURE', 'BARRIER'] },
+];
+const PARAM_GATES = new Set<GateName>(['RX', 'RY', 'RZ']);
+const TWO_QUBIT_GATES = new Set<GateName>(['CNOT', 'CX', 'CZ', 'SWAP']);
 const COLUMN_COUNT = 8;
+
+interface PendingPlacement {
+  qubit: number;
+  column: number;
+  gate: GateName;
+  target: string;
+  param: string;
+}
 
 export const CircuitStudio: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -44,8 +65,16 @@ export const CircuitStudio: React.FC = () => {
   const [qubitCount, setQubitCount] = useState(3);
   const [gates, setGates] = useState<GateOp[]>([]);
   const [bindings, setBindings] = useState<Record<string, string>>({});
-  const counterRef = useRef(new DragEnterCounter());
   const [hoverCell, setHoverCell] = useState<string | null>(null);
+  const [previewPersonaId, setPreviewPersonaId] = useState<string | null>(null);
+  const [pending, setPending] = useState<PendingPlacement | null>(null);
+
+  const counterRef = useRef(new DragEnterCounter());
+
+  const activePersona = useMemo(
+    () => personas?.find((p) => p.persona_id === previewPersonaId),
+    [personas, previewPersonaId]
+  );
 
   useEffect(() => {
     if (loaded) {
@@ -61,23 +90,44 @@ export const CircuitStudio: React.FC = () => {
   const gateAt = (qubit: number, column: number) =>
     gates.find((g) => g.qubit === qubit && g.column === column);
 
-  const handleDrop = (qubit: number, column: number, gateType: GateOp['gate']) => {
+  const commitGate = (placement: PendingPlacement) => {
+    const { qubit, column, gate } = placement;
     let target: number | null = null;
-    if (gateType === 'CNOT' || gateType === 'SWAP') {
-      const input = window.prompt(`Target qubit for ${gateType} (0-${qubitCount - 1}):`, String((qubit + 1) % qubitCount));
-      if (input === null) return;
-      target = Number(input);
-      if (Number.isNaN(target) || target < 0 || target >= qubitCount || target === qubit) return;
+    if (TWO_QUBIT_GATES.has(gate)) {
+      const parsed = Number(placement.target);
+      if (Number.isNaN(parsed) || parsed < 0 || parsed >= qubitCount || parsed === qubit) return;
+      target = parsed;
     }
     let param: number | null = null;
-    if (gateType === 'RY') {
-      const input = window.prompt('Stance intensity (0..1):', '0.5');
-      if (input === null) return;
-      param = Number(input);
+    if (PARAM_GATES.has(gate)) {
+      const parsed = Number(placement.param);
+      param = Number.isNaN(parsed) ? 0.5 : Math.min(1, Math.max(0, parsed));
     }
     setGates((prev) => [
       ...prev.filter((g) => !(g.qubit === qubit && g.column === column)),
-      { gate: gateType, qubit, column, target, param, label: null },
+      { gate, qubit, column, target, param, label: null },
+    ]);
+    setPending(null);
+  };
+
+  const handleDrop = (qubit: number, column: number, gateType: GateName) => {
+    if (TWO_QUBIT_GATES.has(gateType)) {
+      setPending({
+        qubit,
+        column,
+        gate: gateType,
+        target: String((qubit + 1) % qubitCount),
+        param: '0.5',
+      });
+      return;
+    }
+    if (PARAM_GATES.has(gateType)) {
+      setPending({ qubit, column, gate: gateType, target: '', param: '0.5' });
+      return;
+    }
+    setGates((prev) => [
+      ...prev.filter((g) => !(g.qubit === qubit && g.column === column)),
+      { gate: gateType, qubit, column, target: null, param: null, label: null },
     ]);
   };
 
@@ -113,8 +163,20 @@ export const CircuitStudio: React.FC = () => {
     compileMutation.mutate({ qubitCount, gates, bindings });
   };
 
-  const cnotLinks = useMemo(
-    () => gates.filter((g) => (g.gate === 'CNOT' || g.gate === 'SWAP') && g.target !== null),
+  // Live/auto-compile: recompile on load and (debounced) whenever the gate
+  // grid changes, so the Mermaid reasoning graph tracks the circuit
+  // dynamically rather than requiring an explicit Compile click.
+  useEffect(() => {
+    const handle = setTimeout(() => {
+      compileMutation.mutate({ qubitCount, gates, bindings });
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, 400);
+    return () => clearTimeout(handle);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [qubitCount, gates, bindings]);
+
+  const linkGates = useMemo(
+    () => gates.filter((g) => TWO_QUBIT_GATES.has(g.gate) && g.target !== null),
     [gates],
   );
 
@@ -147,28 +209,86 @@ export const CircuitStudio: React.FC = () => {
 
       <Panel accent="green">
         <h3 className="text-sm font-semibold text-gray-300 mb-3">Gate palette (drag onto grid)</h3>
-        <div className="flex gap-2 flex-wrap">
-          {GATE_TYPES.map((gate) => (
-            <div
-              key={gate}
-              draggable
-              onDragStart={(e) => e.dataTransfer.setData(DRAG_MIME_TYPE, gate)}
-              className="px-3 py-1.5 rounded-lg border border-green-500/30 bg-green-500/10 text-green-300 text-sm cursor-grab select-none"
-            >
-              {gate}
+        <div className="space-y-2">
+          {GATE_GROUPS.map((group) => (
+            <div key={group.label} className="flex items-center gap-2 flex-wrap">
+              <span className="text-xs text-gray-500 w-24 shrink-0">{group.label}</span>
+              {group.gates.map((gate) => (
+                <div
+                  key={gate}
+                  draggable
+                  onDragStart={(e) => e.dataTransfer.setData(DRAG_MIME_TYPE, gate)}
+                  className="px-3 py-1.5 rounded-lg border border-green-500/30 bg-green-500/10 text-green-300 text-sm cursor-grab select-none"
+                >
+                  {gate}
+                </div>
+              ))}
             </div>
           ))}
         </div>
       </Panel>
 
+      {pending && (
+        <Panel accent="green">
+          <div className="flex items-center gap-3 flex-wrap text-sm">
+            <span className="text-gray-300">
+              Placing <strong>{pending.gate}</strong> on q{pending.qubit}, column {pending.column}
+            </span>
+            {TWO_QUBIT_GATES.has(pending.gate) && (
+              <label className="flex items-center gap-2">
+                Target qubit
+                <Select
+                  value={pending.target}
+                  onChange={(e) => setPending({ ...pending, target: e.target.value })}
+                >
+                  {Array.from({ length: qubitCount })
+                    .map((_, q) => q)
+                    .filter((q) => q !== pending.qubit)
+                    .map((q) => (
+                      <option key={q} value={q}>q{q}</option>
+                    ))}
+                </Select>
+              </label>
+            )}
+            {PARAM_GATES.has(pending.gate) && (
+              <label className="flex items-center gap-2">
+                Angle (0..1)
+                <Input
+                  type="number"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={pending.param}
+                  onChange={(e) => setPending({ ...pending, param: e.target.value })}
+                  className="w-24"
+                />
+              </label>
+            )}
+            <Button variant="primary" onClick={() => commitGate(pending)}>Place</Button>
+            <Button onClick={() => setPending(null)}>Cancel</Button>
+          </div>
+        </Panel>
+      )}
+
       <Panel accent="green" className="overflow-x-auto">
-        <div className="relative" style={{ minWidth: COLUMN_COUNT * 64 + 160 }}>
+        <div className="relative" style={{ minWidth: COLUMN_COUNT * 64 + 216 }}>
           {Array.from({ length: qubitCount }).map((_, qubit) => (
             <div key={qubit} className="flex items-center gap-2 mb-2">
-              <div className="w-40 shrink-0">
+              <div className="w-52 shrink-0 flex items-center gap-1">
+                {bindings[String(qubit)] && (
+                  <button
+                    type="button"
+                    onClick={() => setPreviewPersonaId(bindings[String(qubit)])}
+                    title="Preview Persona System Prompt"
+                    className="p-1.5 text-gray-400 hover:text-purple-400 hover:bg-purple-500/10 rounded transition-colors shrink-0"
+                  >
+                    <Eye className="w-4 h-4" />
+                  </button>
+                )}
                 <Select
                   value={bindings[String(qubit)] ?? ''}
                   onChange={(e) => setBinding(qubit, e.target.value)}
+                  className="flex-1 min-w-0"
                 >
                   <option value="">q{qubit}: unbound</option>
                   {personas?.map((p) => (
@@ -195,42 +315,63 @@ export const CircuitStudio: React.FC = () => {
                         e.preventDefault();
                         counterRef.current.reset();
                         setHoverCell(null);
-                        const gateType = e.dataTransfer.getData(DRAG_MIME_TYPE) as GateOp['gate'];
+                        const gateType = e.dataTransfer.getData(DRAG_MIME_TYPE) as GateName;
                         if (gateType) handleDrop(qubit, column, gateType);
                       }}
                       onClick={() => gate && removeGate(qubit, column)}
-                      className={`w-14 h-14 shrink-0 rounded-lg border flex items-center justify-center text-xs font-semibold cursor-pointer transition-colors ${
+                      className={`w-14 h-14 shrink-0 rounded-lg border flex items-center justify-center text-[11px] font-semibold cursor-pointer transition-colors ${
                         gate
                           ? 'bg-green-500/20 border-green-400/50 text-green-200'
                           : hoverCell === key
-                            ? 'border-green-400/60 bg-green-500/10'
-                            : 'border-white/10 text-gray-600'
+                            ? 'border-green-400 bg-green-500/10'
+                            : 'border-white/10 hover:border-white/30'
                       }`}
                       title={gate ? 'Click to remove' : 'Drop a gate here'}
                     >
-                      {gate ? (gate.gate === 'CNOT' || gate.gate === 'SWAP' ? `${gate.gate}${gate.target}` : gate.gate) : ''}
+                      {gate
+                        ? TWO_QUBIT_GATES.has(gate.gate)
+                          ? `${gate.gate}${gate.target}`
+                          : PARAM_GATES.has(gate.gate)
+                            ? `${gate.gate}.${Math.round((gate.param ?? 0.5) * 10)}`
+                            : gate.gate
+                        : ''}
                     </div>
                   );
                 })}
               </div>
             </div>
           ))}
-          <svg className="pointer-events-none absolute top-0 left-40 h-full" width={COLUMN_COUNT * 64} style={{ zIndex: 1 }}>
-            {cnotLinks.map((link, idx) => {
+          <svg className="pointer-events-none absolute top-0 h-full" style={{ left: 216, zIndex: 1 }} width={COLUMN_COUNT * 64}>
+            {linkGates.map((link, idx) => {
               const x = link.column * 64 + 28;
               const y1 = link.qubit * (56 + 8) + 28 + 8;
               const y2 = (link.target ?? link.qubit) * (56 + 8) + 28 + 8;
+              const stroke =
+                link.gate === 'SWAP'
+                  ? 'rgb(96 165 250 / 0.7)'
+                  : link.gate === 'CZ'
+                    ? 'rgb(251 191 36 / 0.7)'
+                    : 'rgb(74 222 128 / 0.7)';
               return (
                 <line
                   key={idx}
                   x1={x} y1={y1} x2={x} y2={y2}
-                  stroke="rgb(74 222 128 / 0.7)" strokeWidth={2}
+                  stroke={stroke}
+                  strokeWidth={2}
+                  strokeDasharray={link.gate === 'SWAP' ? '4 3' : undefined}
                 />
               );
             })}
           </svg>
         </div>
       </Panel>
+
+      {compileMutation.data?.mermaid && (
+        <Panel accent="green">
+          <h3 className="text-sm font-semibold text-gray-300 mb-3">Reasoning graph</h3>
+          <MermaidDiagram chart={compileMutation.data.mermaid} className="overflow-x-auto" />
+        </Panel>
+      )}
 
       {compileMutation.data && (
         <Panel accent="green">
@@ -242,8 +383,8 @@ export const CircuitStudio: React.FC = () => {
                 if (!c) return;
                 // ReasoningConfig is the legacy circuit_to_reasoning_config
                 // shape; compile-v2's response is a superset (adds
-                // qubit_count/columns/lanes/etc, and gate_counts is a wider
-                // Record<string, number>) -- pick just the compatible subset.
+                // qubit_count/columns/lanes/mermaid/etc, and gate_counts is a
+                // wider Record<string, number>) -- pick just the compatible subset.
                 const legacy: ReasoningConfig = {
                   branches: c.branches,
                   entanglement_strength: c.entanglement_strength,
@@ -277,6 +418,38 @@ export const CircuitStudio: React.FC = () => {
           </div>
         </Panel>
       )}
+
+      {/* Persona Prompt Preview Modal */}
+      <Modal open={!!activePersona} onClose={() => setPreviewPersonaId(null)} title={activePersona ? `Persona Prompt: ${activePersona.name}` : ''}>
+        {activePersona && (
+          <div className="space-y-4">
+            <div className="flex items-center gap-2 text-xs text-gray-400">
+              <span>Model: <strong className="text-gray-200">{activePersona.model}</strong></span>
+              <span>•</span>
+              <span>Type: <strong className="text-gray-200">{activePersona.is_seed ? 'Seed Persona' : 'User Persona'}</strong></span>
+            </div>
+            <div>
+              <label className="text-xs font-semibold text-gray-400 mb-1 block">System Prompt</label>
+              <pre className="text-xs text-gray-200 bg-gray-900/80 p-3 rounded border border-gray-700 font-mono whitespace-pre-wrap max-h-96 overflow-y-auto">
+                {activePersona.system_prompt || 'No system prompt specified.'}
+              </pre>
+            </div>
+            {activePersona.capabilities.length > 0 && (
+              <div>
+                <label className="text-xs font-semibold text-gray-400 mb-1 block">Capabilities</label>
+                <div className="flex flex-wrap gap-1">
+                  {activePersona.capabilities.map((cap) => (
+                    <Badge key={cap} color="purple">{cap}</Badge>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div className="flex justify-end pt-2">
+              <Button onClick={() => setPreviewPersonaId(null)}>Close</Button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 };

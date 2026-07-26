@@ -29,6 +29,7 @@ export interface CreatePersonaPayload {
   requests_per_minute?: number;
   requests_per_day?: number;
   color?: string | null;
+  compression_temperature?: number | null;
 }
 
 export function useCreatePersona() {

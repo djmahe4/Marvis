@@ -168,10 +168,14 @@ class TestIngestRoutes(unittest.TestCase):
     def test_dispatch_add_to_list(self):
         import marvis.main as main_module
         from marvis.knowledge.source_lists import SourceListStore
+        from marvis.quantum.circuit_store import CircuitStore
 
         list_db_path = "tests/test_ingest_dispatch_lists.db"
+        circuit_db_path = "tests/test_ingest_dispatch_circuits.db"
         original_source_list_store = main_module.source_list_store
+        original_circuit_store = main_module.circuit_store
         main_module.source_list_store = SourceListStore(db_path=list_db_path)
+        main_module.circuit_store = CircuitStore(db_path=circuit_db_path)
         try:
             target_list = main_module.source_list_store.create_list("Dispatch Target")
             create_resp = client.post(
@@ -190,11 +194,15 @@ class TestIngestRoutes(unittest.TestCase):
             seed_resp = client.post(
                 f"/api/v1/ingest/{ingest_id}/dispatch", json={"action": "seed_circuit"}
             )
-            self.assertEqual(seed_resp.status_code, 501)
+            self.assertEqual(seed_resp.status_code, 200)
+            self.assertIn("circuit_id", seed_resp.json())
         finally:
             main_module.source_list_store = original_source_list_store
+            main_module.circuit_store = original_circuit_store
             if os.path.exists(list_db_path):
                 os.remove(list_db_path)
+            if os.path.exists(circuit_db_path):
+                os.remove(circuit_db_path)
 
 
 class TestResearchAggregateListIds(unittest.TestCase):

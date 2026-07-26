@@ -23,18 +23,23 @@ def get_rpd(model_id: str) -> dict:
 
 @router.get("/api/v1/genai/rpm/{model_id}")
 def get_rpm(model_id: str) -> int:
-    """Get the RPM (Reasoning Process Metrics) for a given model ID."""
-    rpm_data = genai_client.current_rpm(model_id)  # Assuming genai_client has a method to get RPM
-    return rpm_data
+    """Get the current RPM (requests per minute) usage for a given model ID."""
+    return genai_client.current_rpm(model_id) if genai_client else 0
 
 @router.get("/api/v1/genai/tpm/{model_id}")
 def get_tpm(model_id: str) -> int:
-    """Get the TPM (Tokens Per Minute) for a given model ID."""
-    tpm_data = genai_client.current_tpm(model_id)  # Assuming genai_client has a method to get TPM
-    return tpm_data
+    """Get the current TPM (tokens per minute) usage for a given model ID."""
+    return genai_client.current_tpm(model_id) if genai_client else 0
+
+@router.get("/api/v1/genai/compression/{model_id}")
+def get_compression_stats(model_id: str) -> dict:
+    """Cumulative PQDC compression telemetry for a given model ID: how many
+    times TPM/persona-triggered compression fired and the resulting ratios."""
+    if not genai_client:
+        return {"count": 0, "avg_ratio": 1.0, "last_ratio": 1.0}
+    return genai_client.compression_stats(model_id)
 
 @router.get("/api/v1/genai/list_models")
 def list_models() -> list[str]:
     """List all initialized models."""
-    models = genai_client.list_models()  # Assuming genai_client has a method to list models
-    return models
+    return genai_client.list_models() if genai_client else []

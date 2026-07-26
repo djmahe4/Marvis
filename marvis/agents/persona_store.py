@@ -16,6 +16,16 @@ class PersonaStore:
         self.db_path = db_path
         self._init_db()
 
+    def _ensure_columns(self, conn: sqlite3.Connection, table: str, columns: dict) -> None:
+        """Add any missing columns to `table` in place, so a pre-existing
+        on-disk db upgrades without a migration framework. `columns` maps
+        column name -> full `ALTER TABLE ... ADD COLUMN` declaration
+        (everything after the column name)."""
+        existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+        for name, decl in columns.items():
+            if name not in existing:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+
     def _init_db(self):
         conn = sqlite3.connect(self.db_path)
         try:
@@ -35,6 +45,9 @@ class PersonaStore:
                     updated_at TEXT DEFAULT CURRENT_TIMESTAMP
                 )
             """)
+            self._ensure_columns(
+                conn, "personas", {"compression_temperature": "REAL DEFAULT NULL"}
+            )
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS persona_beliefs (
                     persona_id TEXT NOT NULL,
@@ -94,6 +107,7 @@ class PersonaStore:
             "color": row["color"],
             "is_seed": bool(row["is_seed"]),
             "archived": bool(row["archived"]),
+            "compression_temperature": row["compression_temperature"],
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
         }
@@ -108,8 +122,9 @@ class PersonaStore:
                 cur = conn.execute(
                     """INSERT OR IGNORE INTO personas
                            (persona_id, name, model, system_prompt, capabilities,
-                            requests_per_minute, requests_per_day, color, is_seed)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)""",
+                            requests_per_minute, requests_per_day, color, is_seed,
+                            compression_temperature)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)""",
                     (
                         persona_id,
                         definition["name"],
@@ -119,6 +134,7 @@ class PersonaStore:
                         definition.get("requests_per_minute", 15),
                         definition.get("requests_per_day", 1500),
                         definition.get("color"),
+                        definition.get("compression_temperature"),
                     ),
                 )
                 if cur.rowcount:
@@ -170,6 +186,7 @@ class PersonaStore:
         requests_per_minute: int = 15,
         requests_per_day: int = 1500,
         color: str | None = None,
+        compression_temperature: float | None = None,
     ) -> dict:
         persona_id = str(uuid4())
         conn = sqlite3.connect(self.db_path)
@@ -177,8 +194,9 @@ class PersonaStore:
             conn.execute(
                 """INSERT INTO personas
                        (persona_id, name, model, system_prompt, capabilities,
-                        requests_per_minute, requests_per_day, color, is_seed)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)""",
+                        requests_per_minute, requests_per_day, color, is_seed,
+                        compression_temperature)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)""",
                 (
                     persona_id,
                     name,
@@ -188,6 +206,7 @@ class PersonaStore:
                     requests_per_minute,
                     requests_per_day,
                     color,
+                    compression_temperature,
                 ),
             )
             conn.commit()
@@ -199,6 +218,7 @@ class PersonaStore:
         allowed = {
             "name", "model", "system_prompt", "capabilities",
             "requests_per_minute", "requests_per_day", "color", "archived",
+            "compression_temperature",
         }
         json_fields = {"capabilities"}
         bool_fields = {"archived"}
@@ -264,8 +284,9 @@ class PersonaStore:
             conn.execute(
                 """INSERT INTO personas
                        (persona_id, name, model, system_prompt, capabilities,
-                        requests_per_minute, requests_per_day, color, is_seed)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)""",
+                        requests_per_minute, requests_per_day, color, is_seed,
+                        compression_temperature)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)""",
                 (
                     new_id,
                     new_name,
@@ -275,6 +296,7 @@ class PersonaStore:
                     source["requests_per_minute"],
                     source["requests_per_day"],
                     source["color"],
+                    source.get("compression_temperature"),
                 ),
             )
             conn.commit()

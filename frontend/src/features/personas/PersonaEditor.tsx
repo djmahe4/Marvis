@@ -35,12 +35,19 @@ export const PersonaEditor: React.FC = () => {
   const [name, setName] = useState('');
   const [model, setModel] = useState('');
   const [systemPrompt, setSystemPrompt] = useState('');
+  // null = automatic (compress only under TPM pressure); a number = always
+  // compress this persona's prompts at that temperature (see
+  // marvis/agents/orchestration.py::_run_task_background).
+  const [autoCompress, setAutoCompress] = useState(true);
+  const [compressionTemperature, setCompressionTemperature] = useState(0.7);
 
   useEffect(() => {
     if (persona) {
       setName(persona.name);
       setModel(persona.model);
       setSystemPrompt(persona.system_prompt);
+      setAutoCompress(persona.compression_temperature === null);
+      setCompressionTemperature(persona.compression_temperature ?? 0.7);
     }
   }, [persona]);
 
@@ -49,7 +56,15 @@ export const PersonaEditor: React.FC = () => {
 
   const save = () => {
     if (!id) return;
-    updateMutation.mutate({ personaId: id, payload: { name, model, system_prompt: systemPrompt } });
+    updateMutation.mutate({
+      personaId: id,
+      payload: {
+        name,
+        model,
+        system_prompt: systemPrompt,
+        compression_temperature: autoCompress ? null : compressionTemperature,
+      },
+    });
   };
 
   return (
@@ -85,6 +100,34 @@ export const PersonaEditor: React.FC = () => {
               <Badge key={cap} color="gray">{cap}</Badge>
             ))}
           </div>
+          <Field label="PQDC compression">
+            <div className="flex items-center gap-3">
+              <label className="flex items-center gap-2 text-sm text-gray-300">
+                <input
+                  type="checkbox"
+                  checked={autoCompress}
+                  disabled={persona.is_seed}
+                  onChange={(e) => setAutoCompress(e.target.checked)}
+                />
+                Automatic (only compress under TPM pressure)
+              </label>
+              {!autoCompress && (
+                <label className="flex items-center gap-2 text-sm text-gray-400">
+                  Always compress at temperature
+                  <input
+                    type="range"
+                    min={0.3}
+                    max={1}
+                    step={0.05}
+                    value={compressionTemperature}
+                    disabled={persona.is_seed}
+                    onChange={(e) => setCompressionTemperature(Number(e.target.value))}
+                  />
+                  <span className="text-gray-300">{compressionTemperature.toFixed(2)}</span>
+                </label>
+              )}
+            </div>
+          </Field>
           {!persona.is_seed && (
             <Button variant="primary" onClick={save} disabled={updateMutation.isPending}>
               Save

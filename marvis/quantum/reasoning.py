@@ -20,6 +20,10 @@ class BranchState:
     # rows persisted before these fields existed.
     persona_id: str | None = None
     stance: str = "neutral"
+    # Z-gate skeptic marker: -1 inverts the sign of confidence deltas from
+    # entanglement/apply_ry/apply_phase for this branch. Defaulted so
+    # ReasoningStore._branches_from_json still round-trips old rows.
+    polarity: int = 1
 
 
 @dataclass(slots=True)
@@ -152,6 +156,8 @@ class QuantumReasoningLoop:
                 qubit = lane.get("qubit", 0)
                 persona_id = lane.get("persona_id")
                 stance = lane.get("stance", "neutral")
+                reframe = bool(lane.get("reframe"))
+                polarity = -1 if lane.get("polarity") == -1 else 1
                 if stance == "neutral" and invert and persona_id is None:
                     stance = "adversarial"
                 branch_factor = max(1, int(lane.get("branch_factor", 1)))
@@ -159,7 +165,12 @@ class QuantumReasoningLoop:
                     path = paths[(qubit + n) % len(paths)]
                     hypothesis = path
                     confidence = 0.5
-                    if stance == "adversarial":
+                    if reframe:
+                        # Y gate: reframe from the opposite premise, distinct
+                        # from X's plain "challenge and invert" framing.
+                        hypothesis = f"[reframe] Assume the opposite premise and reconsider: {path}"
+                        confidence = 0.35
+                    elif stance == "adversarial":
                         hypothesis = f"[contrarian] Challenge and invert this: {path}"
                         confidence = 0.35
                     branches.append(
@@ -169,6 +180,7 @@ class QuantumReasoningLoop:
                             confidence=confidence,
                             persona_id=persona_id,
                             stance=stance,
+                            polarity=polarity,
                         )
                     )
             self.memory.snapshot(
@@ -219,19 +231,31 @@ class QuantumReasoningLoop:
                 if target is None:
                     continue
                 strength = pair.get("strength", entanglement_strength)
-                target_prefix = f"q{target}b"
-                for branch in branches:
-                    if branch.branch_id.startswith(target_prefix):
-                        if shared_state:
-                            branch.confidence = min(1.0, branch.confidence + strength)
-                        branch.evidence.append(f"cnot:q{control}->q{target}")
+                symmetric = bool(pair.get("symmetric"))
+                # CZ (symmetric=True): both lanes absorb each other's evidence.
+                # CNOT (symmetric=False, default): only target absorbs -- unchanged.
+                pairs_to_apply = [(control, target)]
+                if symmetric and control is not None:
+                    pairs_to_apply.append((target, control))
+                for src, dst in pairs_to_apply:
+                    dst_prefix = f"q{dst}b"
+                    for branch in branches:
+                        if branch.branch_id.startswith(dst_prefix):
+                            if shared_state:
+                                branch.confidence = min(
+                                    1.0, max(0.0, branch.confidence + strength * branch.polarity)
+                                )
+                            gate_name = "cz" if symmetric else "cnot"
+                            branch.evidence.append(f"{gate_name}:q{src}->q{dst}")
             self.memory.snapshot(step=step, branches=branches, entangled_state=shared_state)
             return branches
 
         for branch in branches:
             branch.evidence.append(f"entangled:{sorted(shared_state.keys())}")
             if shared_state:
-                branch.confidence = min(1.0, branch.confidence + entanglement_strength)
+                branch.confidence = min(
+                    1.0, max(0.0, branch.confidence + entanglement_strength * branch.polarity)
+                )
         self.memory.snapshot(step=step, branches=branches, entangled_state=shared_state)
         return branches
 
@@ -242,8 +266,70 @@ class QuantumReasoningLoop:
         delta = 0.2 * max(0.0, min(1.0, param))
         for branch in branches:
             if branch.branch_id.startswith(prefix):
-                branch.confidence = min(1.0, max(0.0, branch.confidence + delta))
+                branch.confidence = min(1.0, max(0.0, branch.confidence + delta * branch.polarity))
                 branch.evidence.append(f"ry:{param}")
+        return branches
+
+    def apply_rx(self, branches: list[BranchState], qubit: int, param: float) -> list[BranchState]:
+        """RX(param) widens exploration breadth on lane `qubit`: spawns one
+        extra branch (up to `max_branches` total for the lane), carrying the
+        same persona/stance, at a slightly lower starting confidence."""
+        prefix = f"q{qubit}b"
+        lane_branches = [b for b in branches if b.branch_id.startswith(prefix)]
+        if not lane_branches or len(lane_branches) >= self.max_branches:
+            return branches
+        template = lane_branches[-1]
+        existing_ns = {
+            int(b.branch_id[len(prefix):])
+            for b in lane_branches
+            if b.branch_id[len(prefix):].isdigit()
+        }
+        next_n = max(existing_ns, default=-1) + 1
+        new_branch = BranchState(
+            branch_id=f"{prefix}{next_n}",
+            hypothesis=f"[rx-widened] {template.hypothesis}",
+            confidence=max(0.0, template.confidence - 0.1),
+            evidence=[f"rx:{param}"],
+            persona_id=template.persona_id,
+            stance=template.stance,
+            polarity=template.polarity,
+        )
+        branches.append(new_branch)
+        return branches
+
+    def apply_phase(self, branches: list[BranchState], qubit: int, delta: float) -> list[BranchState]:
+        """S/SDG/T/TDG/RZ: a fixed confidence phase nudge on lane `qubit`,
+        signed by the branch's polarity (Z-gate skeptic inversion)."""
+        prefix = f"q{qubit}b"
+        for branch in branches:
+            if branch.branch_id.startswith(prefix):
+                branch.confidence = min(1.0, max(0.0, branch.confidence + delta * branch.polarity))
+                branch.evidence.append(f"phase:{delta}")
+        return branches
+
+    def swap_lanes(self, branches: list[BranchState], a: int, b: int) -> list[BranchState]:
+        """SWAP: exchange persona binding and stance between lanes `a` and
+        `b` -- later columns route to the swapped persona. Branch ids keep
+        their lane prefix (they identify *position*, not persona), only the
+        persona_id/stance/polarity payload moves."""
+        prefix_a, prefix_b = f"q{a}b", f"q{b}b"
+        lane_a = [br for br in branches if br.branch_id.startswith(prefix_a)]
+        lane_b = [br for br in branches if br.branch_id.startswith(prefix_b)]
+        for br in lane_a:
+            br.evidence.append(f"swap:q{a}<->q{b}")
+        for br in lane_b:
+            br.evidence.append(f"swap:q{a}<->q{b}")
+        for br_a, br_b in zip(lane_a, lane_b):
+            br_a.persona_id, br_b.persona_id = br_b.persona_id, br_a.persona_id
+            br_a.stance, br_b.stance = br_b.stance, br_a.stance
+            br_a.polarity, br_b.polarity = br_b.polarity, br_a.polarity
+        return branches
+
+    def barrier(self, branches: list[BranchState], step: int) -> list[BranchState]:
+        """BARRIER: a pure column-sync point -- forces a timeline snapshot
+        with no state mutation, so callers can rely on a checkpoint existing
+        at that column regardless of what other gates did."""
+        self.memory.snapshot(step=step, branches=branches, entangled_state={"barrier": True})
         return branches
 
     def measurement(

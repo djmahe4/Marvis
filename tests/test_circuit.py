@@ -119,7 +119,9 @@ def test_compile_circuit_cnot_produces_entanglement_pair_and_entangled_with() ->
 
     compiled = compile_circuit(2, gates, {}, {})
 
-    assert compiled["entanglement_pairs"] == [{"control": 0, "target": 1, "column": 0}]
+    assert compiled["entanglement_pairs"] == [
+        {"control": 0, "target": 1, "column": 0, "symmetric": False}
+    ]
     assert compiled["lanes"][0]["entangled_with"] == [1]
     assert compiled["lanes"][1]["entangled_with"] == [0]
 

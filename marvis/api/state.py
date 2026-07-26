@@ -128,6 +128,25 @@ SEED_PERSONAS: list[dict[str, Any]] = [
 ]
 
 
+# The seeded "Default Research Pipeline" circuit -- a 3-qubit encoding of
+# the same 3-lane research flow RESEARCH_ANALYSIS_ANGLES describes, one lane
+# per angle, bound to three of the SEED_PERSONAS by name. Bindings are
+# resolved to persona_ids at seed time in `_seed_default_circuit`, since
+# persona_ids are generated at persona-seed time, not fixed here.
+DEFAULT_CIRCUIT_NAME = "Default Research Pipeline"
+DEFAULT_CIRCUIT_LANE_PERSONAS = ["Quantum Researcher", "Security Analyst", "Research Scout"]
+DEFAULT_CIRCUIT_GATES: list[dict[str, Any]] = [
+    {"gate": "H", "qubit": 0, "column": 0},
+    {"gate": "H", "qubit": 1, "column": 0},
+    {"gate": "H", "qubit": 2, "column": 0},
+    {"gate": "RY", "qubit": 1, "column": 1, "param": 0.6},
+    {"gate": "X", "qubit": 2, "column": 1},
+    {"gate": "CNOT", "qubit": 0, "column": 2, "target": 1},
+    {"gate": "CZ", "qubit": 1, "column": 3, "target": 2},
+    {"gate": "MEASURE", "qubit": 0, "column": 4},
+]
+
+
 def _agent_definition_from_persona(persona: dict[str, Any]) -> AgentDefinition:
     return AgentDefinition(
         name=persona["name"],
@@ -137,6 +156,7 @@ def _agent_definition_from_persona(persona: dict[str, Any]) -> AgentDefinition:
         requests_per_day=persona.get("requests_per_day", 1500),
         persona_id=persona.get("persona_id"),
         system_prompt=persona.get("system_prompt", ""),
+        compression_temperature=persona.get("compression_temperature"),
     )
 
 
@@ -243,8 +263,39 @@ else:
     persona_store = circuit_store = source_list_store = None
     ingest_store = study_store = None
 
+def _seed_default_circuit() -> None:
+    """Seed the default 3-lane research-pipeline circuit -- a no-op after
+    the first boot (CircuitStore.seed_defaults is INSERT-if-absent by
+    name), and a no-op entirely when persistence is off. Must run after
+    persona seeding (already done by `_build_orchestrator` above) so the
+    lane bindings can resolve real persona_ids."""
+    if circuit_store is None or persona_store is None:
+        return
+    bindings: dict[str, str] = {}
+    for qubit, name in enumerate(DEFAULT_CIRCUIT_LANE_PERSONAS):
+        persona = persona_store.get_by_name(name)
+        if persona is not None:
+            bindings[str(qubit)] = persona["persona_id"]
+    circuit_store.seed_defaults(
+        [
+            {
+                "name": DEFAULT_CIRCUIT_NAME,
+                "description": (
+                    "The default research pipeline, encoded as a circuit: three "
+                    "superposed lanes (one per RESEARCH_ANALYSIS_ANGLES entry), a "
+                    "contrarian lane, a CNOT/CZ coupling, and a MEASURE checkpoint."
+                ),
+                "qubit_count": 3,
+                "gates": DEFAULT_CIRCUIT_GATES,
+                "bindings": bindings,
+            }
+        ]
+    )
+
+
 quantum_loop = QuantumReasoningLoop(memory=QuantumMemory(store=reasoning_store), max_branches=3)
 orchestrator = _build_orchestrator(store=task_store)
+_seed_default_circuit()
 reasoning_sessions: dict[str, dict[str, Any]] = {}
 
 wiki = QuantumWiki(store=wiki_store)
@@ -308,6 +359,10 @@ __all__ = [
     "DATA_DIR",
     "RESEARCH_ANALYSIS_ANGLES",
     "SEED_PERSONAS",
+    "DEFAULT_CIRCUIT_NAME",
+    "DEFAULT_CIRCUIT_LANE_PERSONAS",
+    "DEFAULT_CIRCUIT_GATES",
+    "_seed_default_circuit",
     "ws_hub",
     "handle_status_change",
     "temporal_store",

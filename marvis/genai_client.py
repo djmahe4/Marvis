@@ -3,15 +3,29 @@ import time
 import logging
 import threading
 from collections import deque
+from dataclasses import dataclass
 from typing import Any, Deque, Dict, Optional, Tuple
 
 from google import genai
 from google.genai.errors import APIError
 
+from marvis.quantum.compression import compress_contents
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s - %(levelname)s - %(message)s",
 )
+
+
+@dataclass(slots=True)
+class TpmVerdict:
+    """Result of `RateLimiter.check_and_wait`: whether the caller can proceed
+    immediately, should compress `contents` before retrying (TPM pressure),
+    or (RPD) would have already raised. `headroom` is the remaining token
+    budget in the current window (0 when already over)."""
+
+    action: str  # "proceed" | "compress"
+    headroom: int = 0
 
 
 class RateLimiter:
@@ -118,7 +132,12 @@ class RateLimiter:
     def current_rpd(self, model: str) -> int:
         return self.rpd_counts.get(model, 0)
 
-    def check_and_wait(self, model: str, estimated_tokens: int = 0) -> None:
+    def check_and_wait(self, model: str, estimated_tokens: int = 0) -> TpmVerdict:
+        """Block on RPD (raise) and RPM (sleep, unchanged) as before. On TPM
+        pressure, instead of sleeping up to ~60s, return a `"compress"`
+        verdict immediately so the caller can shrink `contents` and retry --
+        `wait_for_tpm` below is the fallback blocking path for when
+        compression still isn't enough."""
         while True:
             with self.lock:
                 self._reset_rpd_if_new_day()
@@ -137,19 +156,39 @@ class RateLimiter:
                 self._prune_tpm(model, now)
                 tokens_in_window = self.current_tpm(model)
 
-                sleep_for = 0.0
+                rpm_sleep = 0.0
                 if len(self.rpm_windows[model]) >= self.rpm:
-                    sleep_for = self.window - (now - self.rpm_windows[model][0])
-                elif tokens_in_window + estimated_tokens > tpm_limit:
-                    if self.tpm_windows[model]:
-                        oldest_ts, _ = self.tpm_windows[model][0]
-                        sleep_for = self.window - (now - oldest_ts) + 0.05
+                    rpm_sleep = self.window - (now - self.rpm_windows[model][0])
 
-                if sleep_for <= 0:
-                    break
+                if rpm_sleep > 0:
+                    sleep_for = rpm_sleep
+                elif tokens_in_window + estimated_tokens > tpm_limit:
+                    headroom = max(0, tpm_limit - tokens_in_window)
+                    return TpmVerdict(action="compress", headroom=headroom)
+                else:
+                    return TpmVerdict(
+                        action="proceed",
+                        headroom=max(0, tpm_limit - tokens_in_window - estimated_tokens),
+                    )
 
             logging.warning(
-                f"Rate limit hit for {model}. Sleeping {sleep_for:.2f}s"
+                f"Rate limit hit (RPM) for {model}. Sleeping {sleep_for:.2f}s"
+            )
+            time.sleep(sleep_for)
+
+    def wait_for_tpm(self, model: str) -> None:
+        """Blocking fallback for when TPM pressure persists even after
+        compression -- the original always-sleep behaviour, used only as a
+        last resort now."""
+        with self.lock:
+            now = time.time()
+            sleep_for = 0.0
+            if self.tpm_windows.get(model):
+                oldest_ts, _ = self.tpm_windows[model][0]
+                sleep_for = self.window - (now - oldest_ts) + 0.05
+        if sleep_for > 0:
+            logging.warning(
+                f"TPM pressure for {model} persists after compression. Sleeping {sleep_for:.2f}s"
             )
             time.sleep(sleep_for)
 
@@ -212,6 +251,25 @@ class GenAIClient:
             tpm_limits=tpm_limits,
         )
         self._init_client()
+        # Cumulative PQDC compression telemetry, per model.
+        self._compression_events: Dict[str, list] = {}
+
+    def record_compression(self, model: str, stats: Dict[str, Any], trigger: str = "tpm") -> None:
+        event = {**stats, "trigger": trigger}
+        self._compression_events.setdefault(model, []).append(event)
+
+    def compression_stats(self, model: str) -> Dict[str, Any]:
+        """Cumulative compression telemetry for `model`: how many times
+        compression fired, and the average/last ratio observed."""
+        events = self._compression_events.get(model, [])
+        if not events:
+            return {"count": 0, "avg_ratio": 1.0, "last_ratio": 1.0}
+        ratios = [e["ratio"] for e in events]
+        return {
+            "count": len(events),
+            "avg_ratio": sum(ratios) / len(ratios),
+            "last_ratio": ratios[-1],
+        }
 
     def _init_client(self) -> None:
         masked = (
@@ -287,21 +345,46 @@ class GenAIClient:
         """
         Non-streaming generate_content with full rate-limit protection.
 
+        On TPM pressure, compresses `contents` via PQDC (marvis.quantum.compression)
+        and re-checks rather than blocking outright -- only falls back to a
+        blocking sleep if pressure persists after compression.
+
         Returns the complete GenerateContentResponse object.
         """
-        # 1. Estimate tokens up-front (helps TPM budgeting)
-        estimated_tokens = self.count_tokens(model, contents)
-        if not isinstance(estimated_tokens, int):
-            estimated_tokens = 500
-
-        # 2. Wait until RPM + TPM allow us
-        self.rate_limiter.check_and_wait(model, estimated_tokens=estimated_tokens)
-
         backoff = 4.0
         last_exception: Optional[Exception] = None
+        compression_stats: Optional[Dict[str, Any]] = None
 
         for attempt in range(1, max_retries + 1):
             try:
+                # Re-estimate every attempt: `contents` may have just been
+                # compressed, and a stale pre-loop estimate would let a
+                # retry burst straight past the TPM window (the loop used
+                # to only check once, before the retry loop even started).
+                estimated_tokens = self.count_tokens(model, contents)
+                if not isinstance(estimated_tokens, int):
+                    estimated_tokens = 500
+
+                verdict = self.rate_limiter.check_and_wait(model, estimated_tokens=estimated_tokens)
+                if verdict.action == "compress":
+                    overflow = estimated_tokens / max(1, verdict.headroom or 1)
+                    temperature = max(0.3, min(0.9, 1.0 / max(1.0, overflow)))
+                    contents, compression_stats = compress_contents(contents, temperature=temperature)
+                    compression_stats["temperature"] = temperature
+                    self.record_compression(model, compression_stats, trigger="tpm")
+                    logging.warning(
+                        f"TPM pressure for {model}: compressed contents "
+                        f"(ratio={compression_stats['ratio']:.2f}, temperature={temperature:.2f})"
+                    )
+                    estimated_tokens = self.count_tokens(model, contents)
+                    if not isinstance(estimated_tokens, int):
+                        estimated_tokens = 500
+                    verdict = self.rate_limiter.check_and_wait(model, estimated_tokens=estimated_tokens)
+                    if verdict.action == "compress":
+                        # Still over even after compression -- fall back to
+                        # the original blocking behaviour as a last resort.
+                        self.rate_limiter.wait_for_tpm(model)
+
                 response = self.client.models.generate_content(
                     model=model,
                     contents=contents,

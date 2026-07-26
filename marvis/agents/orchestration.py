@@ -10,6 +10,7 @@ import logging
 from typing import Any, Callable
 from uuid import uuid4
 from marvis.genai_client import GenAIClient
+from marvis.quantum.compression import compress_contents
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 
@@ -36,6 +37,10 @@ class AgentDefinition:
     requests_per_day: int = 1500
     persona_id: str | None = None
     system_prompt: str = ""
+    # None = automatic (compress only under TPM pressure, in GenAIClient).
+    # A value = always compress this agent's prompts at that temperature,
+    # regardless of TPM pressure.
+    compression_temperature: float | None = None
 
 
 @dataclass(slots=True)
@@ -184,6 +189,17 @@ class TaskOrchestrator:
                     ([agent.system_prompt] + contents)
                     if isinstance(contents, list)
                     else f"{agent.system_prompt}\n\n{contents}"
+                )
+
+            # Per-persona opt-in: always compress this agent's prompts,
+            # independent of GenAIClient's TPM-pressure compression path.
+            if agent.compression_temperature is not None:
+                contents, stats = compress_contents(
+                    contents, temperature=agent.compression_temperature
+                )
+                logging.info(
+                    f"Persona compression for {agent.name}: ratio={stats['ratio']:.2f} "
+                    f"temperature={agent.compression_temperature}"
                 )
 
             # Execute synchronous SDK call in a separate thread to avoid blocking the event loop

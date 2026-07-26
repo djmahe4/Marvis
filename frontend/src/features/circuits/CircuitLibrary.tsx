@@ -16,6 +16,12 @@ export const CircuitLibrary: React.FC = () => {
   const { data: circuits, isLoading, isError } = useCircuits();
   const createMutation = useCreateCircuit();
 
+  // Seed circuits (the default research pipeline) sort first, so Circuit
+  // Studio's default entry point is always front and center.
+  const sortedCircuits = circuits
+    ? [...circuits].sort((a, b) => Number(b.is_seed) - Number(a.is_seed))
+    : circuits;
+
   const handleCreate = () => {
     createMutation.mutate(
       { name: 'Untitled circuit', qubit_count: 3, gates: [], bindings: {} },
@@ -44,7 +50,7 @@ export const CircuitLibrary: React.FC = () => {
       )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {circuits?.map((circuit) => (
+        {sortedCircuits?.map((circuit) => (
           <Panel
             key={circuit.circuit_id}
             accent="green"

@@ -14,6 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from marvis.quantum.mermaid import circuit_to_mermaid
 from marvis.quantum.reasoning import circuit_to_reasoning_config
 
 # Local, additive copy of the analysis angles used to seed unbound lanes.
@@ -27,18 +28,36 @@ RESEARCH_ANALYSIS_ANGLES: list[str] = [
     "Emerging or contrarian signals worth flagging",
 ]
 
-VALID_GATES = {"H", "X", "CNOT", "MEASURE", "RY", "SWAP", "BARRIER"}
+# The full 16-symbol palette. H/X/CNOT/MEASURE/RY keep byte-identical
+# semantics to the original 5-gate set; everything else here is additive.
+VALID_GATES = {
+    "H", "X", "Y", "Z", "RX", "RY", "RZ", "S", "SDG", "T", "TDG",
+    "CNOT", "CX", "CZ", "SWAP", "MEASURE", "BARRIER",
+}
+
+# Gates that carry a continuous `param` (rotation angle / intensity).
+PARAM_GATES = {"RX", "RY", "RZ"}
+
+# Two-qubit gates that use `target`.
+TWO_QUBIT_GATES = {"CNOT", "CX", "CZ", "SWAP"}
+
+# Fixed confidence phase nudges for the discrete phase gates.
+PHASE_GATES: dict[str, float] = {"S": 0.25, "SDG": -0.25, "T": 0.125, "TDG": -0.125}
 
 
 @dataclass(slots=True)
 class GateOp:
-    """One placed gate in the grid: (qubit lane, time-step column)."""
+    """One placed gate in the grid: (qubit lane, time-step column).
 
-    gate: str  # H | X | CNOT | MEASURE | RY | SWAP | BARRIER
-    qubit: int  # control qubit for CNOT/SWAP, else the acting qubit
+    gate: H | X | Y | Z | RX | RY | RZ | S | SDG | T | TDG
+        | CNOT (CX) | CZ | SWAP | MEASURE | BARRIER
+    """
+
+    gate: str
+    qubit: int  # control qubit for CNOT/CZ/SWAP, else the acting qubit
     column: int  # explicit time-step index
-    target: int | None = None  # CNOT/SWAP target
-    param: float | None = None  # RY ~ stance intensity 0..1
+    target: int | None = None  # CNOT/CZ/SWAP target
+    param: float | None = None  # RX/RY/RZ angle, 0..1
     label: str | None = None  # user annotation / hypothesis seed
 
 
@@ -51,7 +70,7 @@ def legacy_to_gates(circuit: list[list[str]]) -> list[GateOp]:
     gates: list[GateOp] = []
     for qubit, row in enumerate(circuit):
         for column, gate_name in enumerate(row):
-            if gate_name == "CNOT":
+            if gate_name in TWO_QUBIT_GATES:
                 target = (qubit + 1) % qubit_count if qubit_count else None
                 gates.append(GateOp(gate=gate_name, qubit=qubit, column=column, target=target))
             else:
@@ -91,9 +110,18 @@ def compile_circuit(
     An unknown/deleted `persona_id` in `bindings` (no FK exists on the
     circuit's saved bindings) is treated as an unbound lane -- it must never
     raise -- and falls back to `RESEARCH_ANALYSIS_ANGLES`.
+
+    Raises `ValueError` for any gate name outside `VALID_GATES` -- the one
+    case this function is allowed to raise on, since a bad gate name can
+    never come from the Circuit Studio palette, only from a malformed
+    request.
     """
     bindings = bindings or {}
     personas = personas or {}
+
+    for gate in gates:
+        if gate.gate not in VALID_GATES:
+            raise ValueError(f"Unknown gate: {gate.gate}")
 
     legacy = gates_to_legacy(gates, qubit_count)
     base = circuit_to_reasoning_config(legacy, max_branches=max_branches)
@@ -111,12 +139,29 @@ def compile_circuit(
         lane_gates = [gate for gate in gates if gate.qubit == qubit]
         h_count = sum(1 for gate in lane_gates if gate.gate == "H")
         x_count = sum(1 for gate in lane_gates if gate.gate == "X")
+        y_count = sum(1 for gate in lane_gates if gate.gate == "Y")
+        z_count = sum(1 for gate in lane_gates if gate.gate == "Z")
         ry_gates = [gate for gate in lane_gates if gate.gate == "RY" and gate.param is not None]
+        rx_gates = [gate for gate in lane_gates if gate.gate == "RX" and gate.param is not None]
+        rz_gates = [gate for gate in lane_gates if gate.gate == "RZ" and gate.param is not None]
 
         entangled_with = sorted(
-            {gate.target for gate in lane_gates if gate.gate == "CNOT" and gate.target is not None}
-            | {gate.qubit for gate in gates if gate.gate == "CNOT" and gate.target == qubit}
+            {
+                gate.target
+                for gate in lane_gates
+                if gate.gate in ("CNOT", "CX", "CZ") and gate.target is not None
+            }
+            | {
+                gate.qubit
+                for gate in gates
+                if gate.gate in ("CNOT", "CX", "CZ") and gate.target == qubit
+            }
         )
+
+        breadth = rx_gates[-1].param if rx_gates and rx_gates[-1].param is not None else 0.0
+        branch_factor = min(max(h_count, 1), max_branches)
+        if breadth:
+            branch_factor = min(max_branches, round(branch_factor * (1 + breadth)))
 
         lanes.append(
             {
@@ -128,20 +173,63 @@ def compile_circuit(
                     if persona_id
                     else RESEARCH_ANALYSIS_ANGLES[qubit % len(RESEARCH_ANALYSIS_ANGLES)]
                 ),
-                "branch_factor": min(max(h_count, 1), max_branches),
-                "stance": "adversarial" if x_count > 0 else "neutral",
+                "branch_factor": branch_factor,
+                "stance": "adversarial" if (x_count > 0 or y_count > 0) else "neutral",
+                "reframe": y_count > 0,
+                "polarity": -1 if z_count > 0 else 1,
+                "breadth": breadth,
                 "intensity": ry_gates[-1].param if ry_gates else 0.5,
+                "confidence_bias": (
+                    (rz_gates[-1].param - 0.5) * 2
+                    if rz_gates and rz_gates[-1].param is not None
+                    else 0.0
+                ),
+                "phase_offset": sum(
+                    PHASE_GATES.get(gate.gate, 0.0) for gate in lane_gates if gate.gate in PHASE_GATES
+                ),
                 "depth": len(lane_gates),
                 "entangled_with": entangled_with,
             }
         )
 
     entanglement_pairs = [
-        {"control": gate.qubit, "target": gate.target, "column": gate.column}
+        {
+            "control": gate.qubit,
+            "target": gate.target,
+            "column": gate.column,
+            "symmetric": gate.gate == "CZ",
+        }
         for gate in gates
-        if gate.gate == "CNOT" and gate.target is not None
+        if gate.gate in ("CNOT", "CX", "CZ") and gate.target is not None
     ]
     measurement_columns = sorted({gate.column for gate in gates if gate.gate == "MEASURE"})
+
+    ry_gates_out = [
+        {"qubit": gate.qubit, "column": gate.column, "param": gate.param}
+        for gate in gates
+        if gate.gate == "RY" and gate.param is not None
+    ]
+    rx_gates_out = [
+        {"qubit": gate.qubit, "column": gate.column, "param": gate.param}
+        for gate in gates
+        if gate.gate == "RX" and gate.param is not None
+    ]
+    rz_gates_out = [
+        {"qubit": gate.qubit, "column": gate.column, "param": gate.param}
+        for gate in gates
+        if gate.gate == "RZ" and gate.param is not None
+    ]
+    phase_gates_out = [
+        {"qubit": gate.qubit, "column": gate.column, "delta": PHASE_GATES[gate.gate]}
+        for gate in gates
+        if gate.gate in PHASE_GATES
+    ]
+    swap_columns = [
+        {"a": gate.qubit, "b": gate.target, "column": gate.column}
+        for gate in gates
+        if gate.gate == "SWAP" and gate.target is not None
+    ]
+    barrier_columns = sorted({gate.column for gate in gates if gate.gate == "BARRIER"})
 
     compiled = dict(base)
     compiled.update(
@@ -152,6 +240,13 @@ def compile_circuit(
             "entanglement_pairs": entanglement_pairs,
             "measurement_columns": measurement_columns,
             "requires_hitl": bool(measurement_columns),
+            "ry_gates": ry_gates_out,
+            "rx_gates": rx_gates_out,
+            "rz_gates": rz_gates_out,
+            "phase_gates": phase_gates_out,
+            "swap_columns": swap_columns,
+            "barrier_columns": barrier_columns,
         }
     )
+    compiled["mermaid"] = circuit_to_mermaid(compiled)
     return compiled
