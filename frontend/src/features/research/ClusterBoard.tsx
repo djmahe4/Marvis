@@ -1,13 +1,8 @@
 import React, { useState } from 'react';
 import { Boxes, Plus, X, Trash2 } from 'lucide-react';
-import type { ResearchCluster } from '../App';
-import { apiBase } from '../lib/api';
-
-// Custom MIME type for the dragged payload -- NOT text/plain. Using a
-// custom type means an arbitrary text/link dragged in from elsewhere on the
-// page (or the desktop) never matches dataTransfer.getData() here, so it
-// can't accidentally register as a cluster membership drop.
-const DRAG_MIME_TYPE = 'application/x-marvis-item';
+import type { ResearchCluster } from '../../types';
+import { apiBase } from '../../lib/api';
+import { DRAG_MIME_TYPE, DragEnterCounter } from '../../lib/dnd';
 
 interface DragPayload {
   value: string;
@@ -47,7 +42,7 @@ const ClusterBoard: React.FC<ClusterBoardProps> = ({ sessionId, clusters, onClus
   // Per-column enter/leave counter, not a boolean: dragleave fires when the
   // pointer crosses onto a child element within the same drop target, so a
   // plain boolean flag flickers on/off as the pointer moves within the zone.
-  const dragCounters = React.useRef<Record<string, number>>({});
+  const dragCounters = React.useRef(new DragEnterCounter());
   const [error, setError] = useState('');
 
   const assignedValues = new Set(clusters.flatMap((c) => c.members.map((m) => m.item_value)));
@@ -91,20 +86,20 @@ const ClusterBoard: React.FC<ClusterBoardProps> = ({ sessionId, clusters, onClus
   };
 
   const handleDragEnter = (targetId: string) => {
-    dragCounters.current[targetId] = (dragCounters.current[targetId] || 0) + 1;
+    dragCounters.current.enter(targetId);
     setDragOverTarget(targetId);
   };
 
   const handleDragLeave = (targetId: string) => {
-    dragCounters.current[targetId] = Math.max(0, (dragCounters.current[targetId] || 0) - 1);
-    if (dragCounters.current[targetId] === 0 && dragOverTarget === targetId) {
+    const fullyLeft = dragCounters.current.leave(targetId);
+    if (fullyLeft && dragOverTarget === targetId) {
       setDragOverTarget(null);
     }
   };
 
   const handleDrop = async (e: React.DragEvent, targetClusterId: string | null) => {
     e.preventDefault();
-    dragCounters.current = {};
+    dragCounters.current.reset();
     setDragOverTarget(null);
 
     let payload: DragPayload;

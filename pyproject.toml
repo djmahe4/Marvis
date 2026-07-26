@@ -17,6 +17,7 @@ dependencies = [
   "feedparser>=6.0,<7.0",
   "beautifulsoup4>=4.12,<5.0",
   "python-dotenv>=1.0,<2.0",
+  "python-multipart>=0.0.9,<1.0",
 ]
 
 [project.optional-dependencies]

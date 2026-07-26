@@ -48,6 +48,11 @@ GITHUB_TOKEN=
 # clusters). Relative paths resolve from the process's working directory.
 MARVIS_DB_PATH=cve_memory.db
 
+# Root directory for non-SQLite persisted artefacts (e.g. uploaded ingest
+# images land under MARVIS_DATA_DIR/uploads/YYYY/MM/). Relative paths
+# resolve from the process's working directory.
+MARVIS_DATA_DIR=marvis_data
+
 # Set to 0 to disable all disk persistence and run fully in-memory (matches
 # the original pre-persistence behavior). Defaults to enabled.
 MARVIS_PERSIST=1

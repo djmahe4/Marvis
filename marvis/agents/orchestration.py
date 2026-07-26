@@ -34,6 +34,8 @@ class AgentDefinition:
     capabilities: set[str]
     requests_per_minute: int = 15
     requests_per_day: int = 1500
+    persona_id: str | None = None
+    system_prompt: str = ""
 
 
 @dataclass(slots=True)
@@ -96,6 +98,7 @@ class TaskOrchestrator:
         genai_client: GenAIClient | None = None,
         on_status_change: Callable[[AgentTask], Any] | None = None,
         store: Any | None = None,
+        persona_hook: Callable[[AgentTask, "AgentDefinition"], Any] | None = None,
     ) -> None:
         self.registry = registry
         self.max_parallel = max_parallel
@@ -106,12 +109,29 @@ class TaskOrchestrator:
         self._tasks: dict[str, AgentTask] = {}
         self._running: set[str] = set()
         self._store = store
+        self._persona_hook = persona_hook
+        self._task_agents: dict[str, AgentDefinition] = {}
 
-    def submit(self, capability: str, payload: dict[str, Any]) -> AgentTask:
-        """Submit a task and schedule if capacity is available."""
+    def submit(
+        self,
+        capability: str,
+        payload: dict[str, Any],
+        agent_name: str | None = None,
+    ) -> AgentTask:
+        """Submit a task and schedule if capacity is available.
+
+        `agent_name`, when given, bypasses capability-based selection and
+        routes directly to the named agent, raising ValueError if unknown.
+        """
+        if agent_name is not None:
+            agent = self.registry._agents.get(agent_name)
+            if agent is None:
+                raise ValueError(f"Unknown agent: {agent_name}")
         task = AgentTask(task_id=str(uuid4()), capability=capability, payload=payload)
         self._tasks[task.task_id] = task
         self._queue.append(task.task_id)
+        if agent_name is not None:
+            self._task_agents[task.task_id] = agent_name
         if self._store is not None:
             self._store.upsert_task(task, queue_index=len(self._queue) - 1)
         if self.on_status_change:
@@ -124,7 +144,13 @@ class TaskOrchestrator:
         while self._queue and len(self._running) < self.max_parallel:
             task_id = self._queue.popleft()
             task = self._tasks[task_id]
-            agent = self.registry.select_by_capability(task.capability)
+            forced_agent_name = self._task_agents.get(task_id)
+            if forced_agent_name is not None:
+                agent = self.registry._agents.get(forced_agent_name)
+                if agent is None:
+                    raise ValueError(f"Unknown agent: {forced_agent_name}")
+            else:
+                agent = self.registry.select_by_capability(task.capability)
             task.status = TaskStatus.RUNNING
             task.assigned_agent = agent.name
             self._running.add(task_id)
@@ -151,20 +177,30 @@ class TaskOrchestrator:
         try:
             # Extract prompt or payload content
             prompt = task.payload.get("prompt", "Hello")
-            
+            parts = task.payload.get("parts")
+            contents = parts if parts else prompt
+            if agent.system_prompt:
+                contents = (
+                    ([agent.system_prompt] + contents)
+                    if isinstance(contents, list)
+                    else f"{agent.system_prompt}\n\n{contents}"
+                )
+
             # Execute synchronous SDK call in a separate thread to avoid blocking the event loop
             response = await asyncio.to_thread(
                 self.genai_client.generate_content,
                 model=agent.model,
-                contents=prompt
+                contents=contents
             )
             result = {"response": response.text}
-            self.complete(task_id, result)
+            self.complete(task_id, result, agent=agent)
         except Exception as e:
             logging.error(f"Task {task_id} execution failed: {e}")
-            self.complete(task_id, {"error": str(e)})
+            self.complete(task_id, {"error": str(e)}, agent=agent)
 
-    def complete(self, task_id: str, result: dict[str, Any]) -> AgentTask:
+    def complete(
+        self, task_id: str, result: dict[str, Any], agent: "AgentDefinition | None" = None
+    ) -> AgentTask:
         """Mark a task completed and schedule the next queued task."""
         task = self._tasks[task_id]
         task.status = TaskStatus.COMPLETED
@@ -174,6 +210,12 @@ class TaskOrchestrator:
         if self._store is not None:
             self._store.upsert_task(task)
             self._store.save_belief(task_id, result)
+
+        if self._persona_hook is not None:
+            try:
+                self._persona_hook(task, agent)
+            except Exception:
+                logging.exception(f"persona_hook failed for task {task_id}")
 
         if self.on_status_change:
             self.on_status_change(task)

@@ -12,4 +12,5 @@ import tempfile
 
 _tmp_dir = tempfile.mkdtemp(prefix="marvis-test-db-")
 os.environ["MARVIS_DB_PATH"] = os.path.join(_tmp_dir, "test_cve_memory.db")
+os.environ["MARVIS_DATA_DIR"] = os.path.join(_tmp_dir, "test_marvis_data")
 os.environ["MARVIS_PERSIST"] = "0"

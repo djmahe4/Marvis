@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Settings, Play, RefreshCcw, Zap } from 'lucide-react';
-import type { ReasoningConfig } from '../App';
-import { apiBase } from '../lib/api';
+import type { ReasoningConfig } from '../../types';
+import { apiBase } from '../../lib/api';
 
 interface QuantumCircuitVisualizerProps {
   reasoningConfig: ReasoningConfig | null;

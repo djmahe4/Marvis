@@ -221,3 +221,6 @@ __marimo__/
 cve_memory.db
 tests/*.db
 docs/
+
+# Marvis disk-persisted artefacts (uploaded ingest files, etc.)
+marvis_data/uploads/

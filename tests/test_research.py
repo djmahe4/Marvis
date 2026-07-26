@@ -123,6 +123,9 @@ class TestBlogResearchAggregator(unittest.TestCase):
                 "mr-r3b00t/cyber_rss",
                 "lwkb808/allinfosecnews_sources",
                 "TalEliyahu/awesome-security-newsletters",
+                'bro256/Awesome-PQC-Resources',
+                'qtonicquantum/awesome-pqc',
+                'veorq/awesome-post-quantum'
             },
         )
         for urls in DEFAULT_SOURCE_LISTS.values():

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Activity, Terminal } from 'lucide-react';
-import { apiBase, wsBase } from '../lib/api';
+import { apiBase, wsBase } from '../../lib/api';
 
 interface Task {
   id: string;

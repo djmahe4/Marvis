@@ -317,10 +317,24 @@ class ClusterStore:
             "members": [dict(m) for m in members],
         }
 
-    def create_cluster(self, session_id: str, name: str, color: str | None = None, position: int = 0) -> dict:
-        cluster_id = str(uuid4())
+    def _session_exists(self, conn: sqlite3.Connection, session_id: str) -> bool:
+        row = conn.execute(
+            "SELECT 1 FROM research_sessions WHERE session_id = ?", (session_id,)
+        ).fetchone()
+        return row is not None
+
+    def _cluster_exists(self, conn: sqlite3.Connection, cluster_id: str) -> bool:
+        row = conn.execute(
+            "SELECT 1 FROM research_clusters WHERE cluster_id = ?", (cluster_id,)
+        ).fetchone()
+        return row is not None
+
+    def create_cluster(self, session_id: str, name: str, color: str | None = None, position: int = 0) -> dict | None:
         conn = sqlite3.connect(self.db_path)
         try:
+            if not self._session_exists(conn, session_id):
+                return None
+            cluster_id = str(uuid4())
             conn.execute(
                 """INSERT INTO research_clusters (cluster_id, session_id, name, color, position)
                    VALUES (?, ?, ?, ?, ?)""",
@@ -386,6 +400,8 @@ class ClusterStore:
     def add_member(self, cluster_id: str, item_value: str, item_kind: str = "url", note: str | None = None) -> dict | None:
         conn = sqlite3.connect(self.db_path)
         try:
+            if not self._cluster_exists(conn, cluster_id):
+                return None
             conn.execute(
                 """INSERT INTO research_cluster_members (cluster_id, item_value, item_kind, note)
                    VALUES (?, ?, ?, ?)
@@ -414,6 +430,8 @@ class ClusterStore:
     def move_member(self, from_cluster_id: str, to_cluster_id: str, item_value: str, item_kind: str = "url") -> dict | None:
         conn = sqlite3.connect(self.db_path)
         try:
+            if not self._cluster_exists(conn, to_cluster_id):
+                return None
             conn.execute(
                 "DELETE FROM research_cluster_members WHERE cluster_id = ? AND item_value = ?",
                 (from_cluster_id, item_value),

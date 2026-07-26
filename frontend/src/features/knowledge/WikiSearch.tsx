@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Search, Plus, Shield, Clock } from 'lucide-react';
-import { apiBase } from '../lib/api';
+import { apiBase } from '../../lib/api';
 
 const WikiSearch: React.FC = () => {
   const [groverEnabled, setGroverEnabled] = useState(false);
