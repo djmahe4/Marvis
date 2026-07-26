@@ -541,7 +541,167 @@ Removes a source from a cluster — what dropping it back on "Unassigned" calls.
 
 ---
 
-## 9. Live WebSockets Connection
+## 9. Personas (Agents that Evolve)
+
+Personas are disk-persisted agent definitions with system prompts, evolving beliefs, interaction history, and per-topic competence tracking. The 5 seeded personas (`Quantum Researcher`, `Security Analyst`, `Knowledge Curator (Fast)`, `Knowledge Curator`, `Research Scout`) are forked into user-editable copies.
+
+### `GET /api/v1/personas`
+Lists all personas (include archived: `?include_archived=true`).
+
+* **Response**:
+  ```json
+  [
+    {
+      "persona_id": "uuid",
+      "name": "Quantum Researcher",
+      "model": "gemma-4-31b-it",
+      "system_prompt": "You are the Quantum Researcher...",
+      "capabilities": ["reasoning", "code", "quantum"],
+      "requests_per_minute": 15,
+      "requests_per_day": 1500,
+      "color": "#22d3ee",
+      "is_seed": true,
+      "archived": false,
+      "created_at": "...",
+      "updated_at": "..."
+    }
+  ]
+  ```
+
+### `POST /api/v1/personas`
+Create a new persona.
+
+* **Request Body**: `{ "name": "My Custom Agent", "model": "gemini-flash-3.1-lite", "system_prompt": "...", "capabilities": [...], "color": "#..." }`
+
+### `GET /api/v1/personas/{id}` · `PATCH /api/v1/personas/{id}` · `DELETE /api/v1/personas/{id}`
+Detail, update (partial), delete (archives if seed).
+
+### `POST /api/v1/personas/{id}/fork`
+Fork a seed persona into an editable copy.
+
+### `GET /api/v1/personas/{id}/interactions` · `GET /api/v1/personas/{id}/beliefs` · `GET /api/v1/personas/{id}/competence`
+Evolution log (task/branch/measurement/ingest events), accumulated beliefs (JSON values + confidence), and topic → competence score mapping.
+
+### `POST /api/v1/personas/reload`
+Rebuild the agent registry from the database (no restart needed).
+
+---
+
+## 10. Quantum Circuits (Persona Reasoning DNA)
+
+Circuits are disk-persisted gate grids (qubit lanes, gates at column positions, optional persona bindings per lane). Each lane's gates map to reasoning loop parameters: H → branches, CNOT → entanglement, X → adversarial stance, RY → intensity, MEASURE → requires HITL.
+
+### `GET /api/v1/circuits` · `POST /api/v1/circuits`
+List and create circuits.
+
+* **Request Body**: `{ "name": "...", "qubit_count": 3, "gates": [...], "bindings": {"0": "persona_id"} }`
+* **Gates format**: `[{"gate": "H", "qubit": 0, "column": 0, "target": null, "param": null, "label": null}, ...]`
+
+### `GET /api/v1/circuits/{id}` · `PUT /api/v1/circuits/{id}` · `DELETE /api/v1/circuits/{id}`
+Load, update gates/bindings, delete.
+
+### `POST /api/v1/circuits/{id}/compile`
+Compile a persisted circuit → rich configuration with lanes breakdown, requires_hitl, etc.
+
+* **Response**: superset of legacy config, adds `qubit_count`, `columns`, `lanes[]`, `entanglement_pairs[]`, `measurement_columns[]`, `requires_hitl`.
+
+### `POST /api/v1/circuit/compile` (legacy)
+**Unchanged**: `{"circuit": [["H"],["CNOT"],["X"]]}` → `{"branches": 1, "entanglement_strength": 0.25, "invert": true, "reasoning_depth": 1, "gate_counts": {...}}`. Back-compat guaranteed for existing tests.
+
+### `POST /api/v1/circuits/{id}/run`
+Execute a circuit: column-by-column reasoning loop, one task submitted per bound lane (routed to that persona), broadcasts per-column WS events.
+
+* **Request Body**: `{ "topic": "recent phishing kit trends", "urls": [...], "ingest_ids": [...] }`
+
+---
+
+## 11. Source Lists (User-Owned & Seeded)
+
+User-customizable source lists, with the 9 curated cybersecurity sources seeded as read-only examples (forkable into editable copies).
+
+### `GET /api/v1/source-lists` · `POST /api/v1/source-lists`
+List (includes seeds) and create.
+
+* **Request Body**: `{ "label": "My Custom Sources", "urls": [...], "description": "..." }`
+* **Response** includes `entries[]` and `is_seed` flag.
+
+### `GET /api/v1/source-lists/{id}` · `PATCH /api/v1/source-lists/{id}` · `DELETE /api/v1/source-lists/{id}`
+Detail, update (name/description), delete (refused for seeds).
+
+### `POST /api/v1/source-lists/{id}/fork`
+Adopt a seed list as a new editable copy.
+
+### `POST /api/v1/source-lists/{id}/entries` · `PATCH /api/v1/source-lists/{id}/entries` · `DELETE /api/v1/source-lists/{id}/entries`
+Add/update/remove individual URLs within a list.
+
+---
+
+## 12. Ingest (Universal Input)
+
+Text, images, URLs, or GitHub source lists; stored to disk (images in `marvis_data/uploads/YYYY/MM/`), indexed by SQLite, dispatchable to downstream actions (analyze, add to source list, seed circuit).
+
+### `POST /api/v1/ingest`
+Multipart: `kind`, `text`, `url`, `file`, `title`, `session_id`.
+
+### `GET /api/v1/ingest` · `GET /api/v1/ingest/{id}`
+List (with filters: `?session_id=`, `?kind=text|image|url`) and detail.
+
+### `GET /api/v1/ingest/{id}/file`
+`FileResponse` for stored images (safe path traversal checks).
+
+### `DELETE /api/v1/ingest/{id}`
+Delete row and unlink file.
+
+### `POST /api/v1/ingest/{id}/dispatch`
+Dispatch to downstream: `{action: "analyze" | "add_to_list" | "seed_circuit", ...}`.
+
+---
+
+## 13. Study (Stubs: Ebbinghaus, Eisenhower, Pomodoro)
+
+Reserved tables and pure scheduler functions; no UI this phase.
+
+### `GET/POST /api/v1/study/reviews` · `POST /api/v1/study/reviews/{id}/grade`
+SM-2 spaced-repetition review items (stub).
+
+### `GET/POST /api/v1/study/priorities`
+Eisenhower quadrant (urgent×important, stub).
+
+### `POST /api/v1/study/focus`
+Pomodoro focus session tracking (stub).
+
+---
+
+## 14. GenAI Model Metrics
+
+### `GET /api/v1/genai/rpd/{model}` 
+Current RPD usage for a model.
+
+* **Response**: `{"model": "gemma-4-31b-it", "current": 150, "limit": 1500}`
+
+### `GET /api/v1/genai/list_models`
+List all available models.
+
+---
+
+## 15. Persistent Logs
+
+### `GET /api/v1/logs`
+Reads the last N log lines from `marvis.log` on disk — persists task/reasoning/websocket events across backend restarts.
+
+* **Parameters**: `limit` (optional int, default 50)
+* **Response**:
+  ```json
+  [
+    "[2026-07-26 04:28:32] Task 7ac1... submitted: research capability",
+    "[2026-07-26 04:28:35] Task 7ac1... running: Research Scout (gemini-flash-3.1-lite)",
+    "[2026-07-26 04:28:42] Task 7ac1... completed: Synthesis of 42 sources"
+  ]
+  ```
+
+---
+
+## 16. Live WebSockets Connection
 
 ### `WS /ws/agents`
 Initiate a WebSocket handshake to stream system and agent loop event changes.

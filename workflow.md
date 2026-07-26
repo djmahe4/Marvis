@@ -92,30 +92,52 @@ graph TD
 
 ---
 
-## 4. Circuit Builder → Reasoning Loop Configuration
+## 4. Circuit as Persona Reasoning DNA
 
-The Circuit Builder does not run a real quantum simulation — it deterministically **compiles** the placed gates into parameters for the Quantum-Inspired Reasoning Loop above (§1). This is a pure mapping, no LLM call involved.
+A **circuit is not a quantum simulation**; it is a persona-bound reasoning blueprint. Each qubit lane binds optionally to a persona, and each gate type on that lane controls how that persona's branches and beliefs interact.
+
+### Gate Semantics
+
+| Gate | Qubit Lane Effect | Reasoning Loop Mapping |
+| :--- | :--- | :--- |
+| **H** (Hadamard) | Opens `branch_factor` hypotheses on this lane's persona | `superposition()` spawns branches for that persona |
+| **X** (Pauli-X) | Sets `stance = "adversarial"` on this lane's branches | Hypotheses are prefixed with inversion instruction; prior confidence flipped |
+| **CNOT** | Entangles control→target lanes: target only absorbs control's evidence | `entanglement()` syncs only that pair; other lanes unaffected |
+| **RY** (parameterized) | `param` (0..1) scales confidence delta on this lane's branches | Multiplies `entanglement_strength * intensity` per lane |
+| **MEASURE** | Flags `requires_hitl=true` at this column | Execution pauses and broadcasts branches awaiting HITL collapse |
+| **BARRIER** | Snapshot boundary (column-by-column timeline) | `memory.snapshot()` captures state at this step |
+
+### Flow
 
 ```mermaid
 graph TD
-    Circuit["Placed Circuit (gates per qubit row)"] --> Compile["POST /api/v1/circuit/compile"]
-    Compile -->|count of H gates, capped at max_branches| Branches["branches"]
-    Compile -->|count of CNOT gates, capped at 1.0| Entanglement["entanglement_strength"]
-    Compile -->|any X gate present| Invert["invert bias flag"]
-    Compile -->|longest per-qubit gate chain| Depth["reasoning_depth"]
+    Grid["Circuit Grid: Qubits × Columns"] --> Bind["Bind Lane → Persona"]
+    Bind --> Compile["POST /api/v1/circuits/{id}/compile"]
+    Compile -->|per-lane H count| Branches["branches per lane"]
+    Compile -->|X parity→stance| Stance["adversarial or neutral"]
+    Compile -->|CNOT pairs| EntPairs["entanglement_pairs[]"]
+    Compile -->|RY params| Intensity["intensity per lane"]
+    Compile -->|MEASURE positions| MeasCol["measurement_columns[]"]
     
-    Branches --> Config[Reasoning Config]
-    Entanglement --> Config
-    Invert --> Config
-    Depth --> Config
+    Branches --> Config[Compiled Config]
+    Stance --> Config
+    EntPairs --> Config
+    Intensity --> Config
+    MeasCol --> Config
     
-    Config -->|"Apply as Reasoning Config" in UI| Analyze["POST /api/v1/research/analyze"]
-    Analyze -->|branches seeds| Superposition["quantum_loop.superposition()"]
-    Analyze -->|entanglement_strength scales confidence bump| EntanglementPhase["quantum_loop.entanglement()"]
-    Analyze -->|submits research-capability task| Orchestrator["Task Orchestrator (§2, unchanged)"]
+    Config -->|"Apply as Reasoning Config"| Analyze["POST /api/v1/research/analyze"]
+    Analyze -->|per-lane persona| TaskRoute["Route task to persona via agent_name"]
+    Analyze -->|H/X/depth on lane| Superpos["quantum_loop.superposition(lanes=[...])"]
+    Analyze -->|CNOT pairs| Entangle["quantum_loop.entanglement(pairs=[...])"]
+    Analyze -->|column-by-column| RunCircuit["circuit_runner.run_circuit()"]
+    RunCircuit -->|at MEASURE cols| HITL["Pause & await /api/v1/reasoning/{id}/measure"]
 ```
 
-Important distinction: this only customizes the **Reasoning Loop's** parameters (branch breadth, cross-branch confidence coupling) for one research-analysis run. It does **not** change the **Active Agent Orchestration Loop's** mechanics (§2) — capability routing, `max_parallel`, RPM/RPD limits, and key rotation all behave identically regardless of the circuit.
+### Key Difference from Legacy Circuit
+
+**Legacy** (Phase 7 and earlier): one global reasoning config per research run, applied uniformly to all analysis branches.
+
+**New** (Phase 9+): circuit lanes are bound to personas; each lane's gates directly control *that persona's* reasoning behavior. CNOT explicitly pairs which personas entangle. Unbound lanes fall back to the global `RESEARCH_ANALYSIS_ANGLES` defaults. This enables multi-agent reasoning where each agent has its own hypothesis space, stance, and entanglement topology.
 
 ---
 
@@ -146,7 +168,7 @@ graph TD
 
 ## 6. Disk Persistence & Restart Semantics
 
-Every in-memory structure above (`wiki.articles`, `temporal_system._snapshots`, `quantum_loop.memory._timeline`, `reasoning_sessions`, and the orchestrator's `_tasks`/`_queue`) is write-through persisted to SQLite. The in-memory objects remain the source of truth for every read — persistence only mirrors writes to disk and restores from it once, at boot, before any request is served.
+Every in-memory structure above (`wiki.articles`, `temporal_system._snapshots`, `quantum_loop.memory._timeline`, `reasoning_sessions`, and the orchestrator's `_tasks`/`_queue`) plus user-created objects (personas, circuits, source lists, ingest items) is write-through persisted to SQLite. The in-memory objects remain the source of truth for every read — persistence only mirrors writes to disk and restores from it once, at boot, before any request is served. Ingest images are stored on disk in `MARVIS_DATA_DIR/uploads/YYYY/MM/`.
 
 ```mermaid
 graph TD
@@ -182,9 +204,10 @@ Rather than abstract quantum physics definitions, here is what these concepts do
 
 | Quantum Concept | Translation to LLM Workflow | Practical Benefit |
 | :--- | :--- | :--- |
-| **Superposition** | **Parallel Trajectory Generation**: Generating multiple candidate answers or reasoning directions simultaneously (branches). | Explores multiple divergent hypotheses (e.g., Code Path vs. Math Path) instead of committing early to one wrong line of thought. |
-| **Entanglement** | **Shared State Context Synchronization**: Periodically merging context or shared intermediate discoveries between parallel branches. | Ensures that if Branch A discovers a key fact (e.g., "The database is PostgreSQL"), Branch B instantly updates its context and confidence. |
-| **Measurement** | **Consensus Selection / HITL Collapse**: Evaluating all active branches and selecting/collapsing them into a single final trajectory. | Collapses theoretical possibilities into a concrete, verified final answer. |
+| **Superposition** | **Parallel Trajectory Generation**: Generating multiple candidate answers or reasoning directions simultaneously (branches), optionally per persona/agent. | Explores multiple divergent hypotheses (e.g., Code Path vs. Math Path) instead of committing early to one wrong line of thought. Multi-persona circuits enable each agent to explore its own hypothesis space in parallel. |
+| **Entanglement** | **Shared State Context Synchronization**: Periodically merging context or shared intermediate discoveries between parallel branches (optionally per-pair via CNOT gates). | Ensures that if Branch A discovers a key fact (e.g., "The database is PostgreSQL"), Branch B instantly updates its context and confidence. CNOT bindings mean you can entangle only specific personas, not all. |
+| **Measurement** | **Consensus Selection / HITL Collapse**: Evaluating all active branches and selecting/collapsing them into a single final trajectory. | Collapses theoretical possibilities into a concrete, verified final answer. Measurement gates in a circuit halt execution, requiring human review before proceeding. |
+| **Persona** (new) | **Agent Identity & Evolution**: Each persona is a disk-persisted agent with system prompt, model, accumulated beliefs, interaction history, and per-topic competence. Circuits bind lanes to personas, so each agent drives its own reasoning pathway. | Enables evolving, multi-agent reasoning where specialized personas (e.g., Security Analyst for threat modeling, Quantum Researcher for architecture) each contribute their expertise and learn over time. |
 
 ### Walkthrough Example
 

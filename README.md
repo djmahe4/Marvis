@@ -47,12 +47,16 @@ Nearly every piece of state that used to live only in memory (curated-pipeline s
 - **Opt-in, zero risk to existing behavior**: every store is wired in via a `store=None`-by-default kwarg; set `MARVIS_PERSIST=0` to run fully in-memory, matching the original behavior exactly.
 
 ### 🎨 6. React + TypeScript Glassmorphic Frontend
-A gorgeous dark-mode web app (`frontend/`) structured with:
-- **Wiki Search & CVE Tool**: Grover-boosted search interface, article creation, dynamic CVE database viewer, and timeline rewinder.
-- **Quantum Circuit Visualizer**: Graphical interface to place Hadamard (`H`), `CNOT`, and Pauli-X (`X`) gates on Qubits. "Measure / Collapse" compiles the circuit into a reasoning-loop configuration (branch count, entanglement strength, depth) instead of a simulated measurement, which can then be applied to Research analysis.
-- **Research Tab**: The source aggregator, curated-pipeline stepper, homepage scraper, on-command AI analysis panel, session manager, and cluster board described above.
-- **Agent Queue Visualizer**: Real-time WebSocket timeline monitoring agent queues and task executions (including restored/interrupted tasks via an initial REST fetch).
-- **Learning Analytics**: Bar charts tracking RPD usage and task statistics via Recharts.
+A gorgeous dark-mode workspace app (`frontend/`) with a real router and react-query, structured as:
+- **Home Screen**: "What should I do next" guidance through the pipeline spine (Ingest → Sources → Personas → Circuits → Research → Knowledge).
+- **Ingest Composer**: Universal text/image/URL/GitHub-list input; drops into the research pipeline or seeds a circuit run.
+- **Personas Gallery & Editor**: Fork the 5 seeded personas, customize system prompts, track beliefs and interaction history, visualize competence per topic.
+- **Circuit Studio**: Real drag-and-drop gate grid (8 columns, add/remove qubits), bind each qubit lane to a persona, draw CNOT control→target links, delete gates, save circuits, and compile to see the lanes breakdown. "Apply as Reasoning Config" pushes the compiled config into an in-flight research session.
+- **Source List Manager**: Adopt the 9 curated cybersecurity source lists as seeds, customize them, or create new ones. URLs stored to disk, searchable.
+- **Research Workspace**: Curated-pipeline stepper, custom aggregate input, homepage scraper, on-command AI analysis, session manager, and cluster board.
+- **Wiki & CVE & Timeline**: Real search against `/api/v1/wiki?query=` (with Grover relevance scores), CVE lookup against `/api/v1/cve/{id}`, and a scrollable timeline of snapshots from `/api/v1/timeline` with working "Rewind here" buttons.
+- **Agent Queue Visualizer**: Real-time WebSocket streaming of task queues and executions.
+- **Learning Analytics**: Live RPD/TPM usage charts per model via `/api/v1/genai/rpd/{model}`.
 
 ---
 
