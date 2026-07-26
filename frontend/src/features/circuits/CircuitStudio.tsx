@@ -14,8 +14,9 @@ import Select from '../../ui/Select';
 import Badge from '../../ui/Badge';
 import Spinner from '../../ui/Spinner';
 import { DRAG_MIME_TYPE, DragEnterCounter } from '../../lib/dnd';
-import type { GateOp } from '../../types';
+import type { GateOp, ReasoningConfig } from '../../types';
 import { usePersonas } from '../personas/hooks';
+import { useWorkspace } from '../../shell/WorkspaceContext';
 import {
   useCircuit,
   useCreateCircuit,
@@ -37,6 +38,7 @@ export const CircuitStudio: React.FC = () => {
   const updateMutation = useUpdateCircuit();
   const attachMutation = useAttachCircuit();
   const compileMutation = useCompileCircuitV2();
+  const { setReasoningConfig } = useWorkspace();
 
   const [name, setName] = useState('Untitled circuit');
   const [qubitCount, setQubitCount] = useState(3);
@@ -232,7 +234,29 @@ export const CircuitStudio: React.FC = () => {
 
       {compileMutation.data && (
         <Panel accent="green">
-          <h3 className="text-sm font-semibold text-gray-300 mb-3">Compiled lanes</h3>
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="text-sm font-semibold text-gray-300">Compiled lanes</h3>
+            <Button
+              onClick={() => {
+                const c = compileMutation.data;
+                if (!c) return;
+                // ReasoningConfig is the legacy circuit_to_reasoning_config
+                // shape; compile-v2's response is a superset (adds
+                // qubit_count/columns/lanes/etc, and gate_counts is a wider
+                // Record<string, number>) -- pick just the compatible subset.
+                const legacy: ReasoningConfig = {
+                  branches: c.branches,
+                  entanglement_strength: c.entanglement_strength,
+                  invert: c.invert,
+                  reasoning_depth: c.reasoning_depth,
+                  gate_counts: { H: c.gate_counts.H ?? 0, CNOT: c.gate_counts.CNOT ?? 0, X: c.gate_counts.X ?? 0 },
+                };
+                setReasoningConfig(legacy);
+              }}
+            >
+              Apply as Reasoning Config
+            </Button>
+          </div>
           <div className="space-y-2">
             {compileMutation.data.lanes.map((lane) => (
               <div key={lane.qubit} className="flex items-center justify-between text-sm border-b border-white/5 pb-1.5">

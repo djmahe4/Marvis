@@ -16,7 +16,6 @@ const COMMANDS: Command[] = [
   { label: 'Sources', to: '/sources' },
   { label: 'Personas', to: '/personas' },
   { label: 'Circuits', to: '/circuits' },
-  { label: 'Circuit Builder (classic)', to: '/circuits/legacy' },
   { label: 'Research', to: '/research' },
   { label: 'Wiki & CVE', to: '/knowledge' },
   { label: 'Agents', to: '/agents' },

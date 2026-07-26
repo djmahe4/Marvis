@@ -1,6 +1,5 @@
 // frontend/src/features/circuits/CircuitLibrary.tsx
-// /circuits -- list saved circuits, create new, link to the classic 3-qubit
-// visualizer (now at /circuits/legacy) as "classic view".
+// /circuits -- list saved circuits, create new.
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Cpu, Plus } from 'lucide-react';
@@ -32,7 +31,6 @@ export const CircuitLibrary: React.FC = () => {
           <p className="text-sm text-gray-500">How they think -- persona reasoning DNA.</p>
         </div>
         <div className="flex gap-2">
-          <Button onClick={() => navigate('/circuits/legacy')}>Classic view</Button>
           <Button variant="primary" onClick={handleCreate} disabled={createMutation.isPending}>
             <Plus className="w-4 h-4 inline mr-1" /> New circuit
           </Button>

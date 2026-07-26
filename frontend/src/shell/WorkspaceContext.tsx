@@ -2,16 +2,11 @@
 // The only client-global state per the plan: active session id + active
 // circuit id, via a small React context (no state library).
 //
-// Deviation note: this phase also carries `reasoningConfig` here. Before the
-// router existed, App.tsx held a `reasoningConfig` useState that flowed
-// two-way between QuantumCircuitVisualizer ("Apply as Reasoning Config") and
-// ResearchAggregator (seeds `/api/v1/research/analyze` and is restored when a
-// session loads). Circuits aren't persisted with an id yet (that lands in a
-// later phase alongside `/api/v1/circuits`), so there is no `activeCircuitId`
-// to hang that hand-off on today. To keep this port a zero-behavior-change
-// move (per the GATE), `reasoningConfig` stays in this same shell context
-// rather than reintroducing prop-drilling from a router root. `activeCircuitId`
-// is included now, unused, as the seam later phases will attach persisted
+// `reasoningConfig` flows two-way between CircuitStudio ("Apply as
+// Reasoning Config", picking the legacy-compatible subset of a compiled
+// circuit) and ResearchAggregator (seeds `/api/v1/research/analyze` and is
+// restored when a session loads). `activeCircuitId` is the seam for a later
+// phase to attach persisted
 // circuits to.
 import React, { createContext, useContext, useState, useCallback } from 'react';
 import type { ReasoningConfig } from '../types';
