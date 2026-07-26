@@ -25,6 +25,33 @@ def _build_registry() -> AgentRegistry:
     return registry
 
 
+def test_select_by_capability_round_robins_across_matching_agents() -> None:
+    registry = AgentRegistry()
+    registry.register(AgentDefinition(name="Fast", model="model-fast", capabilities={"wiki"}))
+    registry.register(AgentDefinition(name="Slow", model="model-slow", capabilities={"wiki"}))
+
+    selections = [registry.select_by_capability("wiki").name for _ in range(5)]
+
+    assert selections == ["Fast", "Slow", "Fast", "Slow", "Fast"]
+
+
+def test_select_by_capability_single_match_always_returns_same_agent() -> None:
+    registry = _build_registry()
+
+    selections = [registry.select_by_capability("reasoning").name for _ in range(3)]
+
+    assert selections == ["Quantum Researcher", "Quantum Researcher", "Quantum Researcher"]
+
+
+def test_select_by_capability_raises_for_unknown_capability() -> None:
+    registry = _build_registry()
+    try:
+        registry.select_by_capability("nonexistent")
+        assert False, "expected ValueError"
+    except ValueError as e:
+        assert "nonexistent" in str(e)
+
+
 def test_orchestrator_caps_parallel_tasks_to_two() -> None:
     orchestrator = TaskOrchestrator(_build_registry(), max_parallel=2)
 

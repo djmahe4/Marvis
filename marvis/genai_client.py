@@ -15,7 +15,9 @@ class RateLimiter:
         self.rpd_limits = rpd_limits or {
             "gemma-4-31b-it": 1500,
             "gemma-4-27b-a4b": 1500,
-            "gemini-flash-3.1-lite": 500
+            "gemini-flash-3.1-lite": 500,
+            # Faster and more token-efficient than 3.1-lite; same RPD cap.
+            "gemini-flash-3.5-lite": 500,
         }
         self.rpm_windows = {}  # model -> list of timestamps
         self.rpd_counts = {}   # model -> int (requests today)

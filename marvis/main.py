@@ -236,6 +236,19 @@ def _build_orchestrator(store: TaskStore | None = None) -> TaskOrchestrator:
     )
     registry.register(
         AgentDefinition(
+            # Faster and more token-efficient than gemini-flash-3.1-lite.
+            # Shares its capability set with "Knowledge Curator" below --
+            # AgentRegistry.select_by_capability round-robins between them,
+            # so the two models are used interchangeably and neither one's
+            # RPD budget gets exhausted alone.
+            name="Knowledge Curator (Fast)",
+            model="gemini-flash-3.5-lite",
+            capabilities={"search", "terminology", "wiki"},
+            requests_per_day=500,
+        )
+    )
+    registry.register(
+        AgentDefinition(
             name="Knowledge Curator",
             model="gemini-flash-3.1-lite",
             capabilities={"search", "terminology", "wiki"},

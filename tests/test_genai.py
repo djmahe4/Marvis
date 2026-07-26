@@ -6,6 +6,11 @@ import asyncio
 from marvis.genai_client import RateLimiter, GenAIClient
 
 class TestRateLimiter(unittest.TestCase):
+    def test_default_rpd_limits_cover_both_knowledge_curator_models(self):
+        limiter = RateLimiter()
+        self.assertEqual(limiter.rpd_limits["gemini-flash-3.1-lite"], 500)
+        self.assertEqual(limiter.rpd_limits["gemini-flash-3.5-lite"], 500)
+
     def test_rpd_limit_exceeded(self):
         # Setup RPD limit of 2 for a test model
         limiter = RateLimiter(rpm=5, rpd_limits={"test-model": 2})

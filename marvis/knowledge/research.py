@@ -43,6 +43,15 @@ DEFAULT_SOURCE_LISTS: dict[str, list[str]] = {
     "TalEliyahu/awesome-security-newsletters": [
         "https://raw.githubusercontent.com/TalEliyahu/awesome-security-newsletters/main/README.md",
     ],
+    "veorq/awesome-post-quantum":[
+        "https://raw.githubusercontent.com/veorq/awesome-post-quantum/master/README.md"
+    ],
+    "bro256/Awesome-PQC-Resources":[
+        "https://raw.githubusercontent.com/bro256/Awesome-PQC-Resources/main/README.md"
+    ],
+    "qtonicquantum/awesome-pqc":[
+        "https://raw.githubusercontent.com/qtonicquantum/awesome-pqc/main/README.md"
+    ]
 }
 
 

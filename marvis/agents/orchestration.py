@@ -64,17 +64,26 @@ class AgentRegistry:
 
     def __init__(self) -> None:
         self._agents: dict[str, AgentDefinition] = {}
+        self._capability_cursor: dict[str, int] = {}
 
     def register(self, definition: AgentDefinition) -> None:
         """Register or replace an agent definition."""
         self._agents[definition.name] = definition
 
     def select_by_capability(self, capability: str) -> AgentDefinition:
-        """Find the first agent that supports the requested capability."""
-        for agent in self._agents.values():
-            if capability in agent.capabilities:
-                return agent
-        raise ValueError(f"No agent found for capability: {capability}")
+        """Select an agent that supports the requested capability.
+
+        When more than one agent shares a capability (e.g. two models both
+        covering "wiki"), selection round-robins across all matches rather
+        than always picking the same one -- so interchangeable models split
+        load instead of one agent's RPD/RPM budget getting exhausted while
+        an equally capable one sits idle."""
+        matches = [agent for agent in self._agents.values() if capability in agent.capabilities]
+        if not matches:
+            raise ValueError(f"No agent found for capability: {capability}")
+        index = self._capability_cursor.get(capability, 0) % len(matches)
+        self._capability_cursor[capability] = index + 1
+        return matches[index]
 
 
 class TaskOrchestrator:

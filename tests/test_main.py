@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import patch, MagicMock
 from fastapi.testclient import TestClient
 
-from marvis.main import app, wiki, temporal_system
+from marvis.main import app, wiki, temporal_system, orchestrator
 
 client = TestClient(app)
 
@@ -35,6 +35,40 @@ class TestEndpoints(unittest.TestCase):
         # Snapshot should be saved
         history = temporal_system.get_history()
         self.assertEqual(len(history), 1)
+
+    def test_knowledge_curator_fast_model_is_registered(self):
+        agent = orchestrator.registry._agents["Knowledge Curator (Fast)"]
+        self.assertEqual(agent.model, "gemini-flash-3.5-lite")
+        self.assertEqual(agent.capabilities, {"search", "terminology", "wiki"})
+        self.assertEqual(agent.requests_per_day, 500)
+
+    def test_knowledge_curator_3_1_lite_still_registered(self):
+        agent = orchestrator.registry._agents["Knowledge Curator"]
+        self.assertEqual(agent.model, "gemini-flash-3.1-lite")
+        self.assertEqual(agent.capabilities, {"search", "terminology", "wiki"})
+
+    def test_wiki_capability_routing_alternates_between_both_models(self):
+        # Both Knowledge Curator agents share "wiki"/"search"/"terminology";
+        # selection should round-robin between them so requests split load
+        # instead of one model's RPD budget being exhausted while the other
+        # sits idle. Reset the shared registry's round-robin cursor first --
+        # `orchestrator` is a module-level singleton, so its position could
+        # be non-zero depending on what other tests ran before this one.
+        orchestrator.registry._capability_cursor["wiki"] = 0
+        models_seen = [orchestrator.registry.select_by_capability("wiki").model for _ in range(4)]
+        self.assertEqual(
+            models_seen,
+            ["gemini-flash-3.5-lite", "gemini-flash-3.1-lite", "gemini-flash-3.5-lite", "gemini-flash-3.1-lite"],
+        )
+
+    def test_research_scout_still_uses_3_1_lite(self):
+        # Research Scout's capability set ("research") doesn't overlap with
+        # either Knowledge Curator agent, so it must be unaffected and
+        # always resolve to the same single match.
+        for _ in range(3):
+            selected = orchestrator.registry.select_by_capability("research")
+            self.assertEqual(selected.name, "Research Scout")
+            self.assertEqual(selected.model, "gemini-flash-3.1-lite")
 
     def test_analyze_research_requires_urls_or_topic(self):
         response = client.post("/api/v1/research/analyze", json={})

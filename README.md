@@ -20,7 +20,8 @@ Converts a passive state machine into an active execution engine:
 - **WebSocket Broadcast**: Emits real-time state broadcasts (`task_queued`, `task_running`, `task_completed`) to connected clients.
 - **GenAI Client**: Integrates Google GenAI SDK with strict rate enforcement:
   - Global/Per-model **15 RPM** limits (sliding window backoff).
-  - Model-specific **RPD** caps (`gemma-4-31b-it`: 1500, `gemma-4-27b-a4b`: 1500, `gemini-flash-3.1-lite`: 500).
+  - Model-specific **RPD** caps (`gemma-4-31b-it`: 1500, `gemma-4-27b-a4b`: 1500, `gemini-flash-3.1-lite`: 500, `gemini-flash-3.5-lite`: 500 — faster and more token-efficient than 3.1-lite).
+  - **Round-Robin Capability Routing**: when multiple agents share a capability (e.g. both Knowledge Curator models cover `wiki`/`search`/`terminology`), the registry alternates between them per request, so interchangeable models split load instead of one's RPD budget being exhausted while an equally capable one sits idle.
   - **Key Rotation Fallback**: Seamlessly shifts to `GEMINI_API_KEY_SECONDARY` if the primary key experiences a failure, falling back to exponential retry if both keys are exhausted.
 
 ### 📚 3. Phase 2 Knowledge & Search
