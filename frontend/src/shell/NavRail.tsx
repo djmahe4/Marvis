@@ -18,6 +18,7 @@ const NAV_ITEMS: NavItem[] = [
   { to: '/circuits', label: 'Circuits', icon: <Cpu className="w-5 h-5" />, accent: 'green' },
   { to: '/research', label: 'Research', icon: <Telescope className="w-5 h-5" />, accent: 'teal' },
   { to: '/knowledge', label: 'Wiki & CVE', icon: <BookOpen className="w-5 h-5" />, accent: 'blue' },
+  { to: '/wiki', label: 'Wiki Vault', icon: <BookOpen className="w-5 h-5" />, accent: 'blue' },
   { to: '/agents', label: 'Agents', icon: <Users className="w-5 h-5" />, accent: 'purple' },
   { to: '/analytics', label: 'Analytics', icon: <BarChart3 className="w-5 h-5" />, accent: 'purple' },
 ];

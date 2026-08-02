@@ -3,6 +3,7 @@ import WorkspaceShell from './shell/WorkspaceShell';
 import SessionSwitcher from './shell/SessionSwitcher';
 import ResearchWorkspaceRoute from './features/research/ResearchWorkspaceRoute';
 import WikiWorkspace from './features/knowledge/WikiWorkspace';
+import WikiVaultPage from './features/wiki/WikiVaultPage';
 import AgentOrchestratorVisualizer from './features/agents/AgentOrchestratorVisualizer';
 import LearningAnalytics from './features/analytics/LearningAnalytics';
 import PersonaGallery from './features/personas/PersonaGallery';
@@ -40,6 +41,7 @@ export const router = createBrowserRouter([
       { path: 'research', element: <SessionSwitcher /> },
       { path: 'research/:sessionId', element: <ResearchWorkspaceRoute /> },
       { path: 'knowledge', element: <WikiWorkspace /> },
+      { path: 'wiki', element: <WikiVaultPage /> },
       { path: 'agents', element: <AgentOrchestratorVisualizer /> },
       { path: 'analytics', element: <LearningAnalytics /> },
       { path: '*', element: <Navigate to="/" replace /> },
