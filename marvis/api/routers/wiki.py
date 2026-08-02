@@ -83,7 +83,7 @@ def search(query: str = None) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="Query is required")
     try:
         response = deps.get_orchestrator().genai_client.generate_content(
-            "gemini-flash-3.1-lite",
+            "gemini-3.1-flash-lite",
             query
         )
         return {"query": query, "result": response.text if hasattr(response, 'text') else str(response)}

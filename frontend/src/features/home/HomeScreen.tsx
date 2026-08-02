@@ -11,6 +11,7 @@ import { useIngestItems } from '../ingest/hooks';
 import { useSourceLists } from '../sources/hooks';
 import { usePersonas } from '../personas/hooks';
 import { useCircuits } from '../circuits/hooks';
+import QuantumPrimerDemo from './QuantumPrimerDemo';
 
 const STEPS = [
   { to: '/ingest', label: 'Ingest', hint: 'bring anything in', icon: Inbox, accent: 'blue' as const },
@@ -32,7 +33,7 @@ export const HomeScreen: React.FC = () => {
     <div className="space-y-8">
       <div>
         <h2 className="text-xl font-bold text-gray-100">Marvis</h2>
-        <p className="text-sm text-gray-500">What should I do next.</p>
+        <p className="text-sm text-gray-500">Quantum-Inspired Agentic Intelligence Platform.</p>
       </div>
 
       <div className="flex items-center flex-wrap gap-2">
@@ -60,6 +61,9 @@ export const HomeScreen: React.FC = () => {
         <StatTile label="Personas" value={personas?.length ?? '-'} />
         <StatTile label="Circuits" value={circuits?.length ?? '-'} />
       </div>
+
+      {/* Interactive Quantum Computing & Reasoning Primer */}
+      <QuantumPrimerDemo />
     </div>
   );
 };

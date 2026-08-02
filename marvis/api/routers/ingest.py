@@ -97,9 +97,17 @@ def delete_ingest_item(ingest_id: str) -> dict[str, Any]:
 
 
 @router.post("/api/v1/ingest/{ingest_id}/dispatch")
-def dispatch_ingest_item(ingest_id: str, request: IngestDispatchRequest) -> dict[str, Any]:
+async def dispatch_ingest_item(ingest_id: str, request: IngestDispatchRequest) -> dict[str, Any]:
     """Send an ingest item onward: analyze it via the task orchestrator, add
-    its URL to a source list, or (placeholder) seed a circuit from it."""
+    its URL to a source list, or (placeholder) seed a circuit from it.
+
+    Must be `async def`: `orchestrator.submit()` -> `_schedule()` calls
+    `asyncio.get_running_loop()` to actually launch the task's background
+    coroutine. A sync `def` route runs in FastAPI's worker thread pool,
+    which has no running event loop -- `_schedule()` would then silently
+    swallow the RuntimeError, leaving the task's status stuck at RUNNING
+    forever with nothing ever executing it (see analyze_research in
+    research.py and create_task in tasks.py for the same requirement)."""
     _require_ingest_store()
     item = main_module.ingest_store.get_item(ingest_id)
     if item is None:

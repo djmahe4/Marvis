@@ -6,6 +6,21 @@ interface Task {
   id: string;
   status: 'queued' | 'running' | 'completed' | 'interrupted';
   payload: string;
+  result: string | null;
+}
+
+function summarizeResult(result: unknown): string | null {
+  if (result == null) return null;
+  if (typeof result === 'object') {
+    const r = result as Record<string, unknown>;
+    if (typeof r.error === 'string') return `Error: ${r.error}`;
+    if (typeof r.response === 'string') return r.response;
+  }
+  try {
+    return JSON.stringify(result);
+  } catch {
+    return String(result);
+  }
 }
 
 const AgentOrchestratorVisualizer: React.FC = () => {
@@ -27,11 +42,17 @@ const AgentOrchestratorVisualizer: React.FC = () => {
     try {
       const res = await fetch(`${apiBase()}/api/v1/tasks`);
       if (res.ok) {
-        const data: Array<{ task_id: string; status: Task['status']; payload?: { prompt?: string } }> = await res.json();
+        const data: Array<{
+          task_id: string;
+          status: Task['status'];
+          payload?: { prompt?: string };
+          result?: unknown;
+        }> = await res.json();
         const updated: Task[] = data.slice(0, 10).map((t) => ({
           id: t.task_id,
           status: t.status,
           payload: t.payload?.prompt || 'No payload',
+          result: summarizeResult(t.result),
         }));
         setTasks(updated);
       }
@@ -84,19 +105,29 @@ const AgentOrchestratorVisualizer: React.FC = () => {
           <h3 className="text-lg font-semibold mb-3">Active Tasks</h3>
           <div className="space-y-3">
             {tasks.map(task => (
-              <div key={task.id} className="p-3 bg-gray-800/50 border border-gray-700 rounded-lg flex justify-between items-center">
-                <div>
-                  <div className="font-medium text-gray-200">{task.payload}</div>
-                  <div className="text-xs text-gray-400 font-mono">{task.id}</div>
+              <div key={task.id} className="p-3 bg-gray-800/50 border border-gray-700 rounded-lg space-y-2">
+                <div className="flex justify-between items-center">
+                  <div>
+                    <div className="font-medium text-gray-200">{task.payload}</div>
+                    <div className="text-xs text-gray-400 font-mono">{task.id}</div>
+                  </div>
+                  <span className={`px-2 py-1 text-xs rounded-full shrink-0 ${
+                    task.status === 'running' ? 'bg-green-500/20 text-green-400' :
+                    task.status === 'completed' ? 'bg-blue-500/20 text-blue-400' :
+                    task.status === 'interrupted' ? 'bg-red-500/20 text-red-400' :
+                    'bg-yellow-500/20 text-yellow-400'
+                  }`}>
+                    {task.status.toUpperCase()}
+                  </span>
                 </div>
-                <span className={`px-2 py-1 text-xs rounded-full ${
-                  task.status === 'running' ? 'bg-green-500/20 text-green-400' :
-                  task.status === 'completed' ? 'bg-blue-500/20 text-blue-400' :
-                  task.status === 'interrupted' ? 'bg-red-500/20 text-red-400' :
-                  'bg-yellow-500/20 text-yellow-400'
-                }`}>
-                  {task.status.toUpperCase()}
-                </span>
+                {task.result != null && (
+                  <div className="text-xs text-gray-300 font-mono bg-black/30 rounded p-2 max-h-32 overflow-y-auto whitespace-pre-wrap">
+                    {task.result}
+                  </div>
+                )}
+                {task.status === 'running' && task.result == null && (
+                  <div className="text-xs text-gray-500 italic">Waiting on model response...</div>
+                )}
               </div>
             ))}
           </div>

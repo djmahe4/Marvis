@@ -139,6 +139,12 @@ class PersonaStore:
                 )
                 if cur.rowcount:
                     inserted += 1
+                else:
+                    # Sync updated attributes (such as model ID changes) for seed personas
+                    conn.execute(
+                        "UPDATE personas SET model = ? WHERE name = ? AND is_seed = 1",
+                        (definition["model"], definition["name"]),
+                    )
             conn.commit()
         finally:
             conn.close()

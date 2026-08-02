@@ -236,7 +236,7 @@ Rolls back the wiki database state to the snapshot mapping of the selected `stat
 ## 4. Search & CVE Context Pipeline
 
 ### `GET /api/v1/search`
-Queries `gemini-flash-3.1-lite` directly to define terminology and security jargon.
+Queries `gemini-3.1-flash-lite` directly to define terminology and security jargon.
 
 * **Parameters**: `query` (required string)
 * **Response**:
@@ -571,7 +571,7 @@ Lists all personas (include archived: `?include_archived=true`).
 ### `POST /api/v1/personas`
 Create a new persona.
 
-* **Request Body**: `{ "name": "My Custom Agent", "model": "gemini-flash-3.1-lite", "system_prompt": "...", "capabilities": [...], "color": "#..." }`
+* **Request Body**: `{ "name": "My Custom Agent", "model": "gemini-3.1-flash-lite", "system_prompt": "...", "capabilities": [...], "color": "#..." }`
 
 ### `GET /api/v1/personas/{id}` · `PATCH /api/v1/personas/{id}` · `DELETE /api/v1/personas/{id}`
 Detail, update (partial), delete (archives if seed).
@@ -694,7 +694,7 @@ Reads the last N log lines from `marvis.log` on disk — persists task/reasoning
   ```json
   [
     "[2026-07-26 04:28:32] Task 7ac1... submitted: research capability",
-    "[2026-07-26 04:28:35] Task 7ac1... running: Research Scout (gemini-flash-3.1-lite)",
+    "[2026-07-26 04:28:35] Task 7ac1... running: Research Scout (gemini-3.1-flash-lite)",
     "[2026-07-26 04:28:42] Task 7ac1... completed: Synthesis of 42 sources"
   ]
   ```

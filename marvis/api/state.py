@@ -85,7 +85,7 @@ SEED_PERSONAS: list[dict[str, Any]] = [
     },
     {
         "name": "Knowledge Curator (Fast)",
-        "model": "gemini-flash-3.5-lite",
+        "model": "gemini-3.5-flash-lite",
         "capabilities": ["search", "terminology", "wiki"],
         "requests_per_minute": 15,
         "requests_per_day": 500,
@@ -99,7 +99,7 @@ SEED_PERSONAS: list[dict[str, Any]] = [
     },
     {
         "name": "Knowledge Curator",
-        "model": "gemini-flash-3.1-lite",
+        "model": "gemini-3.1-flash-lite",
         "capabilities": ["search", "terminology", "wiki"],
         "requests_per_minute": 15,
         "requests_per_day": 500,
@@ -113,7 +113,7 @@ SEED_PERSONAS: list[dict[str, Any]] = [
     },
     {
         "name": "Research Scout",
-        "model": "gemini-flash-3.1-lite",
+        "model": "gemini-3.1-flash-lite",
         "capabilities": ["research", "search"],
         "requests_per_minute": 15,
         "requests_per_day": 500,

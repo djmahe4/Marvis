@@ -13,17 +13,55 @@ from fastapi.middleware.cors import CORSMiddleware
 import logging
 from logging.handlers import RotatingFileHandler
 
-# Configure logger to output both to Console and to marvis.log on disk
+# Configure logging to output both to Console and to marvis.log on disk.
+#
+# This must attach to the ROOT logger, not a named "marvis" child logger:
+# every actual log call in the app (genai_client.py, orchestration.py,
+# cve_context_extractor.py, research.py, scraper.py) uses the bare
+# `logging.info/warning/error(...)` module-level functions, which log
+# through the root logger -- nothing calls `logging.getLogger("marvis")`.
+# A handler attached only to a "marvis" child logger never sees those
+# messages (child loggers propagate up to root, not the reverse), which is
+# why marvis.log -- and therefore GET /api/v1/logs -- stayed empty.
+#
+# This block must run before those modules are imported (they are, via the
+# `from marvis.agents.orchestration import ...` import below) so our
+# handlers are already attached by the time their `logging.basicConfig(...)`
+# calls run -- basicConfig is a no-op once the root logger already has
+# handlers, so we replicate its console output here ourselves rather than
+# relying on it.
 log_formatter = logging.Formatter("%(asctime)s - %(levelname)s - %(message)s")
 
-# Rotating file handler (5 MB max size, keeps last 3 backup files)
-file_handler = RotatingFileHandler("marvis.log", maxBytes=5_000_000, backupCount=3)
+# Rotating file handler (5 MB max size, keeps last 3 backup files). Explicit
+# utf-8 encoding: some log messages contain non-ASCII characters (e.g.
+# genai_client.py's "TPM≈..." line), and on Windows the default codepage
+# (cp1252) can't encode them -- without this, every such log call raised a
+# UnicodeEncodeError inside the handler (silently swallowed by logging's
+# error handling, but noisy and lossy: that log line is dropped).
+file_handler = RotatingFileHandler(
+    "marvis.log", maxBytes=5_000_000, backupCount=3, encoding="utf-8"
+)
 file_handler.setFormatter(log_formatter)
 file_handler.setLevel(logging.INFO)
 
+console_handler = logging.StreamHandler()
+console_handler.setFormatter(log_formatter)
+console_handler.setLevel(logging.INFO)
+# Same non-ASCII issue applies to the console stream; degrade to an escaped
+# representation instead of raising when the terminal's codepage can't
+# encode a character.
+if hasattr(console_handler.stream, "reconfigure"):
+    try:
+        console_handler.stream.reconfigure(errors="backslashreplace")
+    except (ValueError, AttributeError):
+        pass
+
+root_logger = logging.getLogger()
+root_logger.setLevel(logging.INFO)
+root_logger.addHandler(file_handler)
+root_logger.addHandler(console_handler)
+
 logger = logging.getLogger("marvis")
-logger.setLevel(logging.INFO)
-logger.addHandler(file_handler)
 
 # --- Re-exports for back-compat -------------------------------------------
 # tests/test_main.py imports `app, wiki, temporal_system, orchestrator` from
@@ -145,11 +183,21 @@ def get_historical_logs(limit: int = 50) -> list[str]:
     log_file = "marvis.log"
     if not os.path.exists(log_file):
         return ["Log file initialized. No logs recorded yet."]
-    
+
     try:
-        with open(log_file, "r", encoding="utf-8") as f:
+        # errors="replace": a rotated/legacy marvis.log may contain bytes
+        # written under a different codepage (e.g. cp1252 on Windows before
+        # the file handler was given an explicit utf-8 encoding) -- a
+        # strict decode would then fail the entire response over one bad
+        # byte instead of just that one character.
+        with open(log_file, "r", encoding="utf-8", errors="replace") as f:
             lines = f.readlines()
             # Return last N lines trimmed
             return [line.strip() for line in lines[-limit:]]
     except Exception as e:
         return [f"Failed to read logs: {e}"]
+
+
+# This router was defined but never registered -- every request to
+# /api/v1/logs 404'd because `app.include_router(router)` was missing.
+app.include_router(router)

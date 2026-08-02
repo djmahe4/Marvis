@@ -35,4 +35,8 @@ export const queryKeys = {
     defaultSources: ['research', 'default-sources'] as const,
     sourceSearch: (query: string) => ['research', 'sources', query] as const,
   },
+  tasks: {
+    all: ['tasks'] as const,
+    detail: (taskId: string) => ['tasks', taskId] as const,
+  },
 };

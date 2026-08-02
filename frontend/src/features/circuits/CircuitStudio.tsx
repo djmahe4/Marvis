@@ -26,7 +26,9 @@ import {
   useUpdateCircuit,
   useAttachCircuit,
   useCompileCircuitV2,
+  useRunCircuit,
 } from './hooks';
+import RunPanel from './RunPanel';
 
 // Grouped so the palette reads as single-qubit / rotation / phase /
 // two-qubit / control, matching the gate semantics table in circuit.py.
@@ -372,6 +374,10 @@ export const CircuitStudio: React.FC = () => {
           <MermaidDiagram chart={compileMutation.data.mermaid} className="overflow-x-auto" />
         </Panel>
       )}
+
+      {/* Only a saved (persisted) circuit has an id to run -- new/unsaved
+          circuits must be saved first. */}
+      {id && <RunPanel circuitId={id} />}
 
       {compileMutation.data && (
         <Panel accent="green">

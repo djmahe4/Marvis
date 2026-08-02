@@ -38,13 +38,13 @@ class TestEndpoints(unittest.TestCase):
 
     def test_knowledge_curator_fast_model_is_registered(self):
         agent = orchestrator.registry._agents["Knowledge Curator (Fast)"]
-        self.assertEqual(agent.model, "gemini-flash-3.5-lite")
+        self.assertEqual(agent.model, "gemini-3.5-flash-lite")
         self.assertEqual(agent.capabilities, {"search", "terminology", "wiki"})
         self.assertEqual(agent.requests_per_day, 500)
 
     def test_knowledge_curator_3_1_lite_still_registered(self):
         agent = orchestrator.registry._agents["Knowledge Curator"]
-        self.assertEqual(agent.model, "gemini-flash-3.1-lite")
+        self.assertEqual(agent.model, "gemini-3.1-flash-lite")
         self.assertEqual(agent.capabilities, {"search", "terminology", "wiki"})
 
     def test_wiki_capability_routing_alternates_between_both_models(self):
@@ -58,7 +58,7 @@ class TestEndpoints(unittest.TestCase):
         models_seen = [orchestrator.registry.select_by_capability("wiki").model for _ in range(4)]
         self.assertEqual(
             models_seen,
-            ["gemini-flash-3.5-lite", "gemini-flash-3.1-lite", "gemini-flash-3.5-lite", "gemini-flash-3.1-lite"],
+            ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"],
         )
 
     def test_research_scout_still_uses_3_1_lite(self):
@@ -68,7 +68,7 @@ class TestEndpoints(unittest.TestCase):
         for _ in range(3):
             selected = orchestrator.registry.select_by_capability("research")
             self.assertEqual(selected.name, "Research Scout")
-            self.assertEqual(selected.model, "gemini-flash-3.1-lite")
+            self.assertEqual(selected.model, "gemini-3.1-flash-lite")
 
     def test_analyze_research_requires_urls_or_topic(self):
         response = client.post("/api/v1/research/analyze", json={})

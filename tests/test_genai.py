@@ -8,8 +8,8 @@ from marvis.genai_client import RateLimiter, GenAIClient
 class TestRateLimiter(unittest.TestCase):
     def test_default_rpd_limits_cover_both_knowledge_curator_models(self):
         limiter = RateLimiter()
-        self.assertEqual(limiter.rpd_limits["gemini-flash-3.1-lite"], 500)
-        self.assertEqual(limiter.rpd_limits["gemini-flash-3.5-lite"], 500)
+        self.assertEqual(limiter.rpd_limits["gemini-3.1-flash-lite"], 500)
+        self.assertEqual(limiter.rpd_limits["gemini-3.5-flash-lite"], 500)
 
     def test_rpd_limit_exceeded(self):
         # Setup RPD limit of 2 for a test model
@@ -100,6 +100,42 @@ class TestGenAIClient(unittest.TestCase):
         # Should have slept for retries
         self.assertTrue(mock_sleep.called)
         self.assertEqual(mock_sleep.call_count, 2)
+
+    @patch("google.genai.Client")
+    def test_placeholder_secondary_key_is_discarded(self, mock_genai_client):
+        """A secondary key left as an unfilled placeholder (e.g. copied
+        verbatim from .env.example, or the 'DUMMY_...' fallback pattern
+        marvis/api/state.py uses for a missing primary key) must be
+        discarded rather than treated as a real rotation target -- rotating
+        into a bogus key would just trade one guaranteed-failing key for
+        another."""
+        mock_genai_client.return_value = MagicMock()
+
+        for placeholder in (
+            "your-secondary-key-here",
+            "DUMMY_SECONDARY_KEY",
+            "",
+            "   ",
+            None,
+        ):
+            client = GenAIClient(primary_key="PRIMARY_KEY_123", secondary_key=placeholder)
+            self.assertIsNone(client.secondary_key, msg=f"placeholder {placeholder!r} was not discarded")
+
+    @patch("google.genai.Client")
+    def test_real_looking_secondary_key_is_kept(self, mock_genai_client):
+        mock_genai_client.return_value = MagicMock()
+        client = GenAIClient(primary_key="PRIMARY_KEY_123", secondary_key="AQ.RealSecondaryKey987")
+        self.assertEqual(client.secondary_key, "AQ.RealSecondaryKey987")
+
+    @patch("google.genai.Client")
+    def test_rotate_key_never_switches_to_a_discarded_placeholder(self, mock_genai_client):
+        mock_genai_client.return_value = MagicMock()
+        client = GenAIClient(primary_key="PRIMARY_KEY_123", secondary_key="your-secondary-key-here")
+
+        switched = client.rotate_key()
+
+        self.assertFalse(switched)
+        self.assertEqual(client.current_key, "PRIMARY_KEY_123")
 
 
 from marvis.agents.orchestration import AgentDefinition, AgentRegistry, TaskOrchestrator, TaskStatus

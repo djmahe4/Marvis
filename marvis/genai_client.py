@@ -17,6 +17,22 @@ logging.basicConfig(
 )
 
 
+# Substrings that mark a key value as an unfilled placeholder rather than a
+# real credential -- e.g. .env.example's "your-primary-key-here", or the
+# "DUMMY_PRIMARY_KEY" fallback marvis/api/state.py substitutes when
+# GEMINI_API_KEY is unset. Matched case-insensitively.
+_PLACEHOLDER_KEY_MARKERS = ("your-", "-here", "dummy", "changeme", "change_me", "placeholder", "xxx")
+
+
+def _is_placeholder_key(key: Optional[str]) -> bool:
+    """True if `key` is empty/whitespace or looks like an unfilled
+    placeholder rather than a real API key."""
+    if not key or not key.strip():
+        return True
+    lowered = key.strip().lower()
+    return any(marker in lowered for marker in _PLACEHOLDER_KEY_MARKERS)
+
+
 @dataclass(slots=True)
 class TpmVerdict:
     """Result of `RateLimiter.check_and_wait`: whether the caller can proceed
@@ -52,9 +68,8 @@ class RateLimiter:
         default_rpd = {
             "gemma-4-31b-it": 1500,
             "gemma-4-27b-a4b": 1500,
-            "gemini-3-flash": 20,
-            "gemini-flash-3.1-lite": 500,
-            "gemini-flash-3.5-lite": 500,
+            "gemini-3.1-flash-lite": 500,
+            "gemini-3.5-flash-lite": 500,
             "gemini-2.5-flash": 20,
             "gemini-2.5-flash-lite": 20,
         }
@@ -69,9 +84,8 @@ class RateLimiter:
             # Gemini Flash family – 250k
             "gemini-2.5-flash": 250_000,
             "gemini-2.5-flash-lite": 250_000,
-            "gemini-flash-3.1-lite": 250_000,
-            "gemini-flash-3.5-lite": 250_000,
-            "gemini-3-flash": 250_000,          # future-proof
+            "gemini-3.1-flash-lite": 250_000,
+            "gemini-3.5-flash-lite": 250_000,
             "gemini-3.5-flash": 250_000,
         }
         self.tpm_limits = {**default_tpm_limits, **(tpm_limits or {})}
@@ -233,7 +247,16 @@ class GenAIClient:
         rpd_limits: Optional[Dict[str, int]] = None,
     ):
         self.primary_key = primary_key or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
-        self.secondary_key = secondary_key or os.environ.get("GEMINI_API_KEY_SECONDARY")
+        resolved_secondary = secondary_key or os.environ.get("GEMINI_API_KEY_SECONDARY")
+        if _is_placeholder_key(resolved_secondary):
+            if resolved_secondary:
+                logging.warning(
+                    "GEMINI_API_KEY_SECONDARY looks like an unfilled placeholder "
+                    "-- discarding it. Key rotation on failure/exhaustion is disabled "
+                    "until a real secondary key is configured."
+                )
+            resolved_secondary = None
+        self.secondary_key = resolved_secondary
         self.current_key = self.primary_key
 
         if not self.current_key:

@@ -124,12 +124,30 @@ export function useCompilePersistedCircuit() {
   });
 }
 
+export interface RunCircuitBranch {
+  branch_id: string;
+  hypothesis: string;
+  confidence: number;
+  evidence: string[];
+  persona_id: string | null;
+  stance: string;
+  polarity: number;
+}
+
+export interface RunCircuitResult {
+  session_id: string;
+  branches: RunCircuitBranch[];
+  task_ids: string[];
+  requires_hitl: boolean;
+  halted_at_column: number | null;
+}
+
 export function useRunCircuit() {
   return useMutation({
     mutationFn: (vars: { circuitId: string; prompt: string; urls: string[] }) =>
-      request<{ session_id: string; branches: unknown; task_ids: string[]; requires_hitl: boolean }>(
-        `/api/v1/circuits/${vars.circuitId}/run`,
-        { method: 'POST', body: { prompt: vars.prompt, urls: vars.urls } },
-      ),
+      request<RunCircuitResult>(`/api/v1/circuits/${vars.circuitId}/run`, {
+        method: 'POST',
+        body: { prompt: vars.prompt, urls: vars.urls },
+      }),
   });
 }

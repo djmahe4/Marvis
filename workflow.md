@@ -79,9 +79,9 @@ graph TD
     
     Registry -->|reasoning, code, quantum| Agent1["Quantum Researcher (gemma-4-31b-it)"]
     Registry -->|security, cve, ctf| Agent2["Security Analyst (gemma-4-27b-a4b)"]
-    Registry -->|search, terminology, wiki - round-robin| Agent3a["Knowledge Curator Fast (gemini-flash-3.5-lite)"]
-    Registry -->|search, terminology, wiki - round-robin| Agent3b["Knowledge Curator (gemini-flash-3.1-lite)"]
-    Registry -->|research, search| Agent4["Research Scout (gemini-flash-3.1-lite)"]
+    Registry -->|search, terminology, wiki - round-robin| Agent3a["Knowledge Curator Fast (gemini-3.5-flash-lite)"]
+    Registry -->|search, terminology, wiki - round-robin| Agent3b["Knowledge Curator (gemini-3.1-flash-lite)"]
+    Registry -->|research, search| Agent4["Research Scout (gemini-3.1-flash-lite)"]
     
     Agent1 -->|Limit: 1500 RPD| GenAI["GenAIClient"]
     Agent2 -->|Limit: 1500 RPD| GenAI
