@@ -19,6 +19,7 @@ from marvis.agents.task_store import TaskStore
 from marvis.agents.persona_store import PersonaStore
 from marvis.knowledge.temporal import Snapshot, TemporalSnapshotSystem
 from marvis.knowledge.wiki import QuantumWiki
+from marvis.knowledge.wiki_vault import WikiVaultStore
 from marvis.knowledge.cve import CVEFetcher
 from marvis.knowledge.memory import CVEMemory, ResearchMemory
 from marvis.knowledge.research import DEFAULT_SOURCE_LISTS, BlogResearchAggregator
@@ -299,6 +300,7 @@ _seed_default_circuit()
 reasoning_sessions: dict[str, dict[str, Any]] = {}
 
 wiki = QuantumWiki(store=wiki_store)
+wiki_vault = WikiVaultStore()
 temporal_system = TemporalSnapshotSystem(store=temporal_store)
 cve_fetcher = CVEFetcher()
 cve_memory = CVEMemory(db_path=DB_PATH)
@@ -380,6 +382,7 @@ __all__ = [
     "orchestrator",
     "reasoning_sessions",
     "wiki",
+    "wiki_vault",
     "temporal_system",
     "cve_fetcher",
     "cve_memory",

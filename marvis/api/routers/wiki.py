@@ -14,6 +14,7 @@ from marvis.api.schemas import (
     GitTraverseRequest,
     RewindRequest,
     WikiArticleRequest,
+    WikiVaultSaveRequest,
 )
 from marvis.knowledge.diff_analyzer import parse_git_diff
 from marvis.knowledge.git_tree import GitHubTreeTraverser
@@ -54,6 +55,25 @@ def create_wiki(request: WikiArticleRequest) -> dict[str, Any]:
     article = wiki.create_article(request.title, request.content, request.links)
     deps.get_temporal_system().save_snapshot(str(uuid4()), copy.deepcopy(wiki.articles))
     return article
+
+
+@router.get("/wiki/vault")
+def get_wiki_vault() -> dict[str, Any]:
+    vault = deps.get_wiki_vault()
+    return vault.list_tree()
+
+
+@router.post("/wiki/vault/save")
+def save_wiki_vault_doc(request: WikiVaultSaveRequest) -> dict[str, Any]:
+    vault = deps.get_wiki_vault()
+    doc = vault.save_document(request.folder, request.title, request.content)
+    return doc.__dict__
+
+
+@router.get("/wiki/mentions")
+def get_wiki_mentions(q: str = "") -> list[dict[str, str]]:
+    vault = deps.get_wiki_vault()
+    return vault.get_mentions(q)
 
 
 @router.get("/timeline")

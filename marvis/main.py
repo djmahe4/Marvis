@@ -108,6 +108,7 @@ from marvis.api.state import (
     temporal_system,
     wiki,
     wiki_store,
+    wiki_vault,
     ws_hub,
 )
 from marvis.api.ws import handle_status_change

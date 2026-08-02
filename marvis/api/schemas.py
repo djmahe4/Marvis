@@ -51,6 +51,12 @@ class WikiArticleRequest(BaseModel):
     links: list[str] = Field(default_factory=list)
 
 
+class WikiVaultSaveRequest(BaseModel):
+    folder: str = "/"
+    title: str
+    content: str
+
+
 class RewindRequest(BaseModel):
     state_id: str
 
