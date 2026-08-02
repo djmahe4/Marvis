@@ -14,6 +14,8 @@ import SourceListEditor from './features/sources/SourceListEditor';
 import IngestPage from './features/ingest/IngestPage';
 import HomeScreen from './features/home/HomeScreen';
 
+import LiveRunPage from './features/live/LiveRunPage';
+
 // Phase 10 cleanup: the Phase-7 placeholder `/dashboard` (a leftover
 // AgentOrchestratorVisualizer + LearningAnalytics pairing, unlinked from nav
 // once HomeScreen landed) and `/circuits/legacy` (the old fixed 3-qubit
@@ -26,6 +28,7 @@ export const router = createBrowserRouter([
     element: <WorkspaceShell />,
     children: [
       { index: true, element: <HomeScreen /> },
+      { path: 'run/:sessionId', element: <LiveRunPage /> },
       { path: 'ingest', element: <IngestPage /> },
       { path: 'sources', element: <SourceListManager /> },
       { path: 'sources/:id', element: <SourceListEditor /> },

@@ -4,6 +4,7 @@
 // payload and session-restore state); topic/status/in-flight are local UI
 // state since they aren't persisted.
 import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Zap } from 'lucide-react';
 import type { ReasoningConfig } from '../../../types';
 import type { AnalyzeResult } from '../types';
@@ -24,6 +25,7 @@ const AnalyzePanel: React.FC<AnalyzePanelProps> = ({
 }) => {
   const [analyzeTopic, setAnalyzeTopic] = useState('');
   const [analyzeStatus, setAnalyzeStatus] = useState('');
+  const navigate = useNavigate();
   const analyzeMutation = useAnalyze();
 
   const handleAnalyze = async () => {
@@ -41,9 +43,11 @@ const AnalyzePanel: React.FC<AnalyzePanelProps> = ({
       });
       onAnalyzeResultChange(data);
       setAnalyzeStatus(
-        `Task ${data.task_id} dispatched with ${data.branches.length} branch(es). ` +
-          `Watch progress in the Dashboard tab's Agent Orchestrator Visualizer.`
+        `Task ${data.task_id} dispatched — ${data.branches.length} branch(es) initialised. See reasoning flow below.`
       );
+      if (data.session_id) {
+        navigate(`/run/${data.session_id}`);
+      }
     } catch (err) {
       console.error(err);
       setAnalyzeStatus('Error starting analysis.');
