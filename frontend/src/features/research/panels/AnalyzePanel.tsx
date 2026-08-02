@@ -9,6 +9,7 @@ import { Zap } from 'lucide-react';
 import type { ReasoningConfig } from '../../../types';
 import type { AnalyzeResult } from '../types';
 import { useAnalyze } from '../hooks';
+import MentionInput from '../../../ui/MentionInput';
 
 interface AnalyzePanelProps {
   reasoningConfig?: ReasoningConfig | null;
@@ -67,10 +68,10 @@ const AnalyzePanel: React.FC<AnalyzePanelProps> = ({
         from aggregated/scraped results above.
       </p>
       <div className="flex flex-col md:flex-row gap-4">
-        <input
+        <MentionInput
           type="text"
           className="input-glass flex-1"
-          placeholder="Optional topic (e.g. 'recent phishing kit trends')"
+          placeholder="Optional topic (e.g. 'recent phishing kit trends', @ for wiki)"
           value={analyzeTopic}
           onChange={(e) => setAnalyzeTopic(e.target.value)}
         />

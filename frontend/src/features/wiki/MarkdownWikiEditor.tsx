@@ -11,7 +11,7 @@ import {
   ArrowRight,
   Folder,
 } from 'lucide-react';
-import { WikiDocument } from './hooks';
+import type { WikiDocument } from './hooks';
 import { Panel, Button, Input, Textarea, Badge } from '../../ui';
 
 interface MarkdownWikiEditorProps {
@@ -137,45 +137,44 @@ export const MarkdownWikiEditor: React.FC<MarkdownWikiEditorProps> = ({
     return lines.map((line, idx) => {
       const trimmed = line.trim();
 
-      if (trimmed.startswith('# ')) {
+      if (trimmed.startsWith('# ')) {
         return (
-          <h1 key={idx} className="text-2xl font-bold text-white mt-5 mb-2 pb-1 border-b border-white/10">
-            {renderLineWithWikilinks(trimmed.substring(2))}
+          <h1 key={idx} className="text-2xl font-bold text-white mt-4 mb-2 pb-1 border-b border-white/10">
+            {renderLineWithWikilinks(trimmed.replace(/^#\s+/, ''))}
           </h1>
         );
       }
-      if (trimmed.startswith('## ')) {
+      if (trimmed.startsWith('## ')) {
         return (
-          <h2 key={idx} className="text-xl font-semibold text-gray-100 mt-4 mb-2">
-            {renderLineWithWikilinks(trimmed.substring(3))}
+          <h2 key={idx} className="text-xl font-semibold text-indigo-300 mt-3 mb-2">
+            {renderLineWithWikilinks(trimmed.replace(/^##\s+/, ''))}
           </h2>
         );
       }
-      if (trimmed.startswith('### ')) {
+      if (trimmed.startsWith('### ')) {
         return (
-          <h3 key={idx} className="text-lg font-medium text-gray-200 mt-3 mb-1">
-            {renderLineWithWikilinks(trimmed.substring(4))}
+          <h3 key={idx} className="text-lg font-medium text-purple-300 mt-2 mb-1">
+            {renderLineWithWikilinks(trimmed.replace(/^###\s+/, ''))}
           </h3>
         );
       }
-      if (trimmed.startswith('- ') || trimmed.startswith('* ')) {
+      if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
         return (
-          <li key={idx} className="ml-5 list-disc text-sm text-gray-300 my-0.5">
-            {renderLineWithWikilinks(trimmed.substring(2))}
+          <li key={idx} className="ml-4 list-disc text-sm text-gray-300 my-0.5">
+            {renderLineWithWikilinks(trimmed.replace(/^[-*]\s+/, ''))}
           </li>
         );
       }
-      if (trimmed.startswith('> ')) {
+      if (trimmed.startsWith('> ')) {
         return (
-          <blockquote key={idx} className="border-l-4 border-indigo-500/60 bg-indigo-500/10 px-4 py-2 my-2 rounded-r text-sm text-indigo-200 italic">
-            {renderLineWithWikilinks(trimmed.substring(2))}
+          <blockquote key={idx} className="pl-3 border-l-2 border-indigo-500 text-sm italic text-gray-400 my-2">
+            {renderLineWithWikilinks(trimmed.replace(/^>\s+/, ''))}
           </blockquote>
         );
       }
-      if (trimmed === '') {
+      if (!trimmed) {
         return <div key={idx} className="h-2" />;
       }
-
       return (
         <p key={idx} className="text-sm text-gray-300 leading-relaxed my-1">
           {renderLineWithWikilinks(line)}

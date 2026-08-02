@@ -10,7 +10,7 @@ import {
   Search,
   BookOpen,
 } from 'lucide-react';
-import { WikiDocument, WikiVaultData } from './hooks';
+import type { WikiDocument, WikiVaultData } from './hooks';
 import { Input, Button, Modal } from '../../ui';
 
 interface FolderTreeSidebarProps {

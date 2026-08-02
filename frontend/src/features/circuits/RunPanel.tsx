@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Play } from 'lucide-react';
 import Panel from '../../ui/Panel';
 import Button from '../../ui/Button';
-import Input from '../../ui/Input';
+import MentionInput from '../../ui/MentionInput';
 import Badge from '../../ui/Badge';
 import { useRunCircuit } from './hooks';
 import { useTask } from '../agents/hooks';
@@ -78,11 +78,11 @@ export const RunPanel: React.FC<RunPanelProps> = ({ circuitId }) => {
       <div className="flex items-center justify-between mb-3">
         <h3 className="text-sm font-semibold text-gray-300">Run circuit</h3>
         <div className="flex gap-2">
-          <Input
+          <MentionInput
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
             className="w-64"
-            placeholder="Prompt for this run"
+            placeholder="Prompt for this run (@ to mention)"
           />
           <Button variant="primary" onClick={handleRun} disabled={runMutation.isPending}>
             <Play className="w-4 h-4 inline mr-1" /> Run

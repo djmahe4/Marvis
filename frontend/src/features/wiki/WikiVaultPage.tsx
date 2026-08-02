@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { useWikiVault, useSaveWikiDocument, WikiDocument } from './hooks';
+import { useWikiVault, useSaveWikiDocument } from './hooks';
+import type { WikiDocument } from './hooks';
 import FolderTreeSidebar from './FolderTreeSidebar';
 import MarkdownWikiEditor from './MarkdownWikiEditor';
 import { Panel, Button, Spinner, ErrorState, EmptyState } from '../../ui';
