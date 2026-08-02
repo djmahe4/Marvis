@@ -33,6 +33,8 @@ const EVENT_META: Record<string, { icon: React.ElementType; label: string; color
 };
 
 export const QuantumTimeline: React.FC<QuantumTimelineProps> = ({ events, branches, halted }) => {
+  const [expandedBranchId, setExpandedBranchId] = React.useState<string | null>(null);
+
   if (events.length === 0) {
     return (
       <div className="glass-panel p-8 rounded-xl border border-white/10 flex flex-col items-center gap-3 text-gray-500 min-h-40">
@@ -77,26 +79,54 @@ export const QuantumTimeline: React.FC<QuantumTimelineProps> = ({ events, branch
 
               {/* Branch cards on most recent event */}
               {isLast && branches.length > 0 && (
-                <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
-                  {branches.map((b) => (
-                    <div
-                      key={b.branch_id}
-                      className="shrink-0 w-52 bg-black/30 rounded-lg p-3 border border-white/5 space-y-1"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="text-[10px] font-mono text-gray-500">{b.branch_id}</span>
-                        <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${
-                          b.confidence >= 0.7 ? 'bg-green-500/20 text-green-400'
-                          : b.confidence >= 0.4 ? 'bg-amber-500/20 text-amber-400'
-                          : 'bg-red-500/20 text-red-400'
-                        }`}>
-                          {(b.confidence * 100).toFixed(0)}%
-                        </span>
+                <div className="mt-3 flex gap-3 overflow-x-auto pb-2">
+                  {branches.map((b) => {
+                    const isExpanded = expandedBranchId === b.branch_id;
+                    return (
+                      <div
+                        key={b.branch_id}
+                        onClick={() => setExpandedBranchId(isExpanded ? null : b.branch_id)}
+                        className={`shrink-0 cursor-pointer transition-all duration-200 rounded-lg p-3 border ${
+                          isExpanded
+                            ? 'w-96 bg-purple-950/40 border-purple-500/60 shadow-lg shadow-purple-950/50'
+                            : 'w-64 bg-black/40 hover:bg-black/60 border-white/10 hover:border-purple-500/30'
+                        } space-y-2`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-mono text-purple-300 font-semibold">{b.branch_id}</span>
+                            <span className="text-[10px] text-gray-500">{b.stance}</span>
+                          </div>
+                          <span
+                            className={`text-xs font-mono px-2 py-0.5 rounded font-bold ${
+                              b.confidence >= 0.7
+                                ? 'bg-green-500/20 text-green-400 border border-green-500/30'
+                                : b.confidence >= 0.4
+                                ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
+                                : 'bg-red-500/20 text-red-400 border border-red-500/30'
+                            }`}
+                          >
+                            {(b.confidence * 100).toFixed(0)}%
+                          </span>
+                        </div>
+                        <p className={`text-xs text-gray-200 leading-relaxed ${isExpanded ? 'whitespace-pre-wrap' : 'line-clamp-3'}`}>
+                          {b.hypothesis}
+                        </p>
+                        {b.evidence && b.evidence.length > 0 && (
+                          <div className="pt-1 border-t border-white/5 flex flex-wrap gap-1">
+                            {b.evidence.map((ev, idx) => (
+                              <span key={idx} className="text-[10px] bg-black/40 text-gray-400 px-1.5 py-0.5 rounded border border-white/5">
+                                {ev}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        <div className="text-[10px] text-purple-400/70 font-mono text-right pt-1">
+                          {isExpanded ? '▲ Click to collapse' : '▼ Click to expand'}
+                        </div>
                       </div>
-                      <p className="text-xs text-gray-300 line-clamp-3">{b.hypothesis}</p>
-                      <p className="text-[10px] text-gray-500">{b.stance}</p>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

@@ -78,7 +78,7 @@ graph TD
     Task[Client Task] -->|Requests capability| Registry[Agent Registry]
     
     Registry -->|reasoning, code, quantum| Agent1["Quantum Researcher (gemma-4-31b-it)"]
-    Registry -->|security, cve, ctf| Agent2["Security Analyst (gemma-4-27b-a4b)"]
+    Registry -->|security, cve, ctf| Agent2["Security Analyst (gemma-4-26b)"]
     Registry -->|search, terminology, wiki - round-robin| Agent3a["Knowledge Curator Fast (gemini-3.5-flash-lite)"]
     Registry -->|search, terminology, wiki - round-robin| Agent3b["Knowledge Curator (gemini-3.1-flash-lite)"]
     Registry -->|research, search| Agent4["Research Scout (gemini-3.1-flash-lite)"]

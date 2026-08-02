@@ -7,7 +7,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Download, Zap } from 'lucide-react';
 import { wsBase } from '../../lib/api';
 import { useWebSocket } from '../../lib/useWebSocket';
-import { useReasoningSession } from './hooks';
+import { useReasoningSession, usePauseSession, useResumeSession } from './hooks';
 import QuantumTimeline from './QuantumTimeline';
 import MeasurePanel from '../circuits/MeasurePanel';
 
@@ -32,6 +32,21 @@ export const LiveRunPage: React.FC = () => {
   const [halted, setHalted] = useState(false);
 
   const sessionQuery = useReasoningSession(sessionId);
+  const pauseMutation = usePauseSession();
+  const resumeMutation = useResumeSession();
+
+  const handleTogglePause = () => {
+    if (!sessionId) return;
+    if (halted) {
+      resumeMutation.mutate(sessionId, {
+        onSuccess: () => setHalted(false),
+      });
+    } else {
+      pauseMutation.mutate(sessionId, {
+        onSuccess: () => setHalted(true),
+      });
+    }
+  };
 
   const onMessage = useCallback(
     (raw: unknown) => {
@@ -98,6 +113,17 @@ export const LiveRunPage: React.FC = () => {
             <span className={`w-2 h-2 rounded-full ${connected ? 'bg-green-400 animate-pulse' : 'bg-red-400'}`} />
             {connected ? 'Live' : 'Disconnected'}
           </div>
+          <button
+            className={`btn-glass px-3 py-1.5 text-xs flex items-center gap-1.5 border ${
+              halted
+                ? 'border-amber-500/50 text-amber-300 bg-amber-500/10'
+                : 'border-gray-700 text-gray-300 hover:text-white'
+            }`}
+            onClick={handleTogglePause}
+            disabled={pauseMutation.isPending || resumeMutation.isPending}
+          >
+            {halted ? '▶ Resume Flow' : '⏸ Pause Flow'}
+          </button>
           <button
             className="btn-glass px-4 py-1.5 text-sm flex items-center gap-2 border-indigo-500/40 text-indigo-300"
             onClick={handleExport}

@@ -3,11 +3,10 @@ import { Zap } from 'lucide-react';
 import type { ReasoningConfig, ResearchCluster, ResearchSession } from '../../types';
 import ClusterBoard from './ClusterBoard';
 import SessionBar from './panels/SessionBar';
-import CuratedPipelinePanel from './panels/CuratedPipelinePanel';
-import CustomAggregatePanel, { SearchSourcesPanel } from './panels/CustomAggregatePanel';
-import AggregateResultView from './panels/AggregateResultView';
-import ScraperPanel from './panels/ScraperPanel';
 import AnalyzePanel from './panels/AnalyzePanel';
+import ReasoningFlowPanel from './panels/ReasoningFlowPanel';
+import WikiPanel from './panels/WikiPanel';
+import GatherSection from './panels/GatherSection';
 import { useCreateSession, useDeleteSession, useLoadSession, useSessions, useUpdateSession } from './hooks';
 import { useDebouncedValue } from '../../lib/useDebouncedValue';
 import type { AggregateResult, AnalyzeResult, ScrapeResult } from './types';
@@ -19,24 +18,15 @@ interface ResearchAggregatorProps {
   onRestoreReasoningConfig?: (config: ReasoningConfig) => void;
 }
 
-// Composition/orchestration component: owns the cross-panel state that
-// ClusterBoard's availableItems, AnalyzePanel's gathered-URL count, and the
-// session autosave payload all need, and delegates everything else to the
-// panel components under ./panels. Each panel is otherwise responsible for
-// its own transient UI state and talks to the backend via react-query hooks
-// (see ./hooks.ts) instead of raw fetch().
 const ResearchAggregator: React.FC<ResearchAggregatorProps> = ({
   reasoningConfig,
   activeSessionId = null,
   onSessionChange,
   onRestoreReasoningConfig,
 }) => {
-  // Shared across the custom-aggregate and curated-pipeline/scrape panels,
-  // and part of the session save payload.
   const [filterDomain, setFilterDomain] = useState('');
   const [persist, setPersist] = useState(true);
 
-  // Results that other panels/ClusterBoard/autosave depend on.
   const [result, setResult] = useState<AggregateResult | null>(null);
   const [stepResults, setStepResults] = useState<Record<string, AggregateResult>>({});
   const [stepOrder, setStepOrder] = useState<string[]>([]);
@@ -48,9 +38,6 @@ const ResearchAggregator: React.FC<ResearchAggregatorProps> = ({
   const [sessionStatus, setSessionStatus] = useState('');
   const [savingSession, setSavingSession] = useState(false);
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
-  // Prevents restoring a session from immediately re-triggering the
-  // debounced autosave below (which watches the very state that loading a
-  // session writes) -- same purpose as the original skipNextAutosave ref.
   const skipNextAutosaveRef = useRef(false);
 
   const sessionsQuery = useSessions();
@@ -91,9 +78,6 @@ const ResearchAggregator: React.FC<ResearchAggregatorProps> = ({
     });
   };
 
-  // Auto-restore whatever session App.tsx/the route already had active
-  // (e.g. from localStorage or the URL on a page refresh) so the user
-  // doesn't have to re-pick it.
   useEffect(() => {
     if (activeSessionId) {
       handleLoadSession(activeSessionId);
@@ -165,14 +149,6 @@ const ResearchAggregator: React.FC<ResearchAggregatorProps> = ({
     );
   };
 
-  // Debounced autosave: once a session is active, changes to the custom
-  // aggregate result, scrape results, or analyze result are persisted
-  // automatically ~1.5s after the last change, in addition to the explicit
-  // Save button. Curated-pipeline steps are already autosaved server-side
-  // per-step (see CuratedPipelinePanel's session_id param on aggregate),
-  // so they aren't in this dependency list. useMemo keeps the identity of
-  // the debounced value stable across unrelated re-renders (e.g. typing in
-  // the domain filter) so the debounce timer doesn't keep resetting.
   const autosavePayload = useMemo(
     () => ({ result, scrapeResults, analyzeResult }),
     [result, scrapeResults, analyzeResult]
@@ -202,9 +178,6 @@ const ResearchAggregator: React.FC<ResearchAggregatorProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [debouncedAutosavePayload, activeSessionId]);
 
-  // Domains gathered across curated-pipeline steps, used as ClusterBoard's
-  // available "domain" items (cross-referencing display itself lives in
-  // CuratedPipelinePanel).
   const cumulativeDomainLabels: Record<string, string[]> = {};
   for (const stepResult of Object.values(stepResults)) {
     for (const domain of Object.keys(stepResult.groups)) {
@@ -212,8 +185,6 @@ const ResearchAggregator: React.FC<ResearchAggregatorProps> = ({
     }
   }
 
-  // URLs currently visible on screen, gathered from whichever panels have
-  // results, used as the source set for on-command AI analysis.
   const gatheredUrls: string[] = [];
   if (result) {
     for (const urls of Object.values(result.groups)) gatheredUrls.push(...urls);
@@ -241,13 +212,28 @@ const ResearchAggregator: React.FC<ResearchAggregatorProps> = ({
       />
 
       {reasoningConfig && (
-        <div className="glass-panel p-4 rounded-xl border border-purple-500/30 flex items-center gap-3 text-sm">
-          <Zap className="w-5 h-5 text-purple-400 shrink-0" />
-          <span className="text-gray-300">
-            Reasoning config from Circuit Builder active: {reasoningConfig.branches} branches,{' '}
-            {(reasoningConfig.entanglement_strength * 100).toFixed(0)}% entanglement, depth {reasoningConfig.reasoning_depth}
-            {reasoningConfig.invert ? ', inverted bias' : ''}.
-          </span>
+        <div className="glass-panel p-4 rounded-xl border border-purple-500/30 flex items-center justify-between gap-3 text-sm">
+          <div className="flex items-center gap-3">
+            <Zap className="w-5 h-5 text-purple-400 shrink-0" />
+            <div>
+              <p className="text-gray-200 font-medium">Quantum Circuit Config Active</p>
+              <p className="text-gray-400 text-xs mt-0.5">
+                {reasoningConfig.branches} branches
+                {' · '}{(reasoningConfig.entanglement_strength * 100).toFixed(0)}% entanglement
+                {' · '}depth {reasoningConfig.reasoning_depth}
+                {reasoningConfig.invert ? ' · inverted bias' : ''}
+                {reasoningConfig.gate_counts && (
+                  <>{' · '}{reasoningConfig.gate_counts.H ?? 0}H {reasoningConfig.gate_counts.CNOT ?? 0}CNOT {reasoningConfig.gate_counts.X ?? 0}X gates</>
+                )}
+              </p>
+            </div>
+          </div>
+          <a
+            href="/circuits"
+            className="text-xs text-purple-400 hover:text-purple-300 whitespace-nowrap underline decoration-dotted shrink-0"
+          >
+            Edit circuit →
+          </a>
         </div>
       )}
 
@@ -258,22 +244,26 @@ const ResearchAggregator: React.FC<ResearchAggregatorProps> = ({
         onAnalyzeResultChange={setAnalyzeResult}
       />
 
-      <CustomAggregatePanel
+      {analyzeResult && <ReasoningFlowPanel analyzeResult={analyzeResult} />}
+
+      <WikiPanel />
+
+      <GatherSection
         filterDomain={filterDomain}
         onFilterDomainChange={setFilterDomain}
         persist={persist}
         onPersistChange={setPersist}
+        result={result}
         onResultChange={setResult}
-      />
-
-      <CuratedPipelinePanel
-        filterDomain={filterDomain}
-        persist={persist}
         activeSessionId={activeSessionId}
         stepResults={stepResults}
         onStepResultsChange={setStepResults}
         stepOrder={stepOrder}
         onStepOrderChange={setStepOrder}
+        scrapeResults={scrapeResults}
+        onScrapeResultsChange={setScrapeResults}
+        lastScrapeKey={lastScrapeKey}
+        onLastScrapeKeyChange={setLastScrapeKey}
       />
 
       <ClusterBoard
@@ -285,20 +275,9 @@ const ResearchAggregator: React.FC<ResearchAggregatorProps> = ({
           ...uniqueGatheredUrls.map((url) => ({ value: url, kind: 'url' })),
         ]}
       />
-
-      {result && <AggregateResultView result={result} />}
-
-      <ScraperPanel
-        persist={persist}
-        scrapeResults={scrapeResults}
-        onScrapeResultsChange={setScrapeResults}
-        lastScrapeKey={lastScrapeKey}
-        onLastScrapeKeyChange={setLastScrapeKey}
-      />
-
-      <SearchSourcesPanel />
     </div>
   );
 };
 
 export default ResearchAggregator;
+
