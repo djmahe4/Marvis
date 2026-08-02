@@ -6,7 +6,7 @@ from dataclasses import asdict
 from typing import Any
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
 from marvis.api import deps
 from marvis.api.schemas import (
@@ -92,3 +92,24 @@ async def collapse_measurement(
         reasoning_store.save_session(session_id, session["step"], [collapsed])
     await deps.get_ws_hub().broadcast({"type": "measurement", "session_id": session_id})
     return {"branch": asdict(collapsed)}
+
+
+@router.get("/{session_id}")
+async def get_reasoning_snapshot(
+    session_id: str,
+    reasoning_sessions: dict[str, Any] = Depends(deps.get_reasoning_sessions),
+) -> dict[str, Any]:
+    """Return current reasoning snapshot for a session."""
+    session = reasoning_sessions.get(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="session not found")
+    branches = session.get("branches", [])
+    serialized_branches = [
+        asdict(b) if hasattr(b, "__dataclass_fields__") else b for b in branches
+    ]
+    return {
+        "session_id": session_id,
+        "step": session.get("step", 0),
+        "branches": serialized_branches,
+    }
+
