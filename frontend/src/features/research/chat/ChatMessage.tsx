@@ -75,21 +75,28 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({ turn, selected, onTogg
               <div>
                 <p className="text-gray-400 mb-1">Grounded citations</p>
                 <ul className="space-y-1">
-                  {meta.citations.map((c, i) => (
-                    <li key={i}>
-                      <a href={c.uri} target="_blank" rel="noreferrer" className="text-teal-400 hover:underline">
-                        {c.title || c.domain}
-                      </a>
-                      <span className="text-gray-600"> · {c.domain}</span>
-                    </li>
-                  ))}
+                  {meta.citations.map((c, i) => {
+                    const isSafeUri = c.uri && /^https?:\/\//i.test(c.uri);
+                    return (
+                      <li key={i}>
+                        {isSafeUri ? (
+                          <a href={c.uri} target="_blank" rel="noopener noreferrer" className="text-teal-400 hover:underline">
+                            {c.title || c.domain}
+                          </a>
+                        ) : (
+                          <span className="text-teal-400">{c.title || c.domain}</span>
+                        )}
+                        <span className="text-gray-600"> · {c.domain}</span>
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
             )}
             <div className="flex items-center gap-3 text-gray-500 pt-1 border-t border-white/5">
               {meta.model && <span className="flex items-center gap-1"><Sparkles className="w-3 h-3" />{meta.model}</span>}
               {typeof meta.temperature === 'number' && <span>temp {meta.temperature.toFixed(2)}</span>}
-              {meta.usage && <span>{meta.usage.total.toLocaleString()} tokens</span>}
+              {meta.usage?.total !== undefined && <span>{meta.usage.total.toLocaleString()} tokens</span>}
             </div>
           </div>
         )}

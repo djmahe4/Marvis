@@ -24,3 +24,5 @@ export type { DropdownMenuItem } from './DropdownMenu';
 export { FloatingActionBar } from './FloatingActionBar';
 export type { FloatingAction } from './FloatingActionBar';
 export { StatusPill } from './StatusPill';
+export { ExpandableText } from './ExpandableText';
+

@@ -47,20 +47,30 @@ export const SearchTray: React.FC<SearchTrayProps> = ({ meta, pinned, onTogglePi
 
       {meta.citations && meta.citations.length > 0 ? (
         <ul className="space-y-1.5 max-h-64 overflow-y-auto">
-          {meta.citations.map((c, i) => (
-            <li key={i} className="text-xs">
-              <a
-                href={c.uri}
-                target="_blank"
-                rel="noreferrer"
-                className="text-teal-400 hover:underline flex items-center gap-1"
-              >
-                <ExternalLink className="w-3 h-3 shrink-0" />
-                {c.title || c.domain}
-              </a>
-              <span className="text-gray-600 pl-4">{c.domain}</span>
-            </li>
-          ))}
+          {meta.citations.map((c, i) => {
+            const isSafeUri = c.uri && /^https?:\/\//i.test(c.uri);
+            return (
+              <li key={i} className="text-xs">
+                {isSafeUri ? (
+                  <a
+                    href={c.uri}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-teal-400 hover:underline flex items-center gap-1"
+                  >
+                    <ExternalLink className="w-3 h-3 shrink-0" />
+                    {c.title || c.domain}
+                  </a>
+                ) : (
+                  <span className="text-teal-400 flex items-center gap-1">
+                    <ExternalLink className="w-3 h-3 shrink-0" />
+                    {c.title || c.domain}
+                  </span>
+                )}
+                <span className="text-gray-600 pl-4">{c.domain}</span>
+              </li>
+            );
+          })}
         </ul>
       ) : (
         <p className="text-xs text-gray-500">No citations returned for the last search.</p>

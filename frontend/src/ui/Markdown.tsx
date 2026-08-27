@@ -25,8 +25,21 @@ function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
     }
     const linkMatch = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(part);
     if (linkMatch) {
+      const rawHref = linkMatch[2].trim();
+      const isSafeUrl = /^(https?:\/\/|mailto:|\/(?!\/)|\#|wiki:\/\/)/i.test(rawHref) && !/^[\s\x00-\x1f]*javascript:/i.test(rawHref) && !/^[\s\x00-\x1f]*data:/i.test(rawHref);
+
+      if (!isSafeUrl) {
+        return <span key={key} className="text-gray-300 font-medium">{linkMatch[1]}</span>;
+      }
+
       return (
-        <a key={key} href={linkMatch[2]} target="_blank" rel="noreferrer" className="text-purple-400 hover:underline">
+        <a
+          key={key}
+          href={rawHref}
+          target={rawHref.startsWith('http') ? '_blank' : undefined}
+          rel={rawHref.startsWith('http') ? 'noopener noreferrer' : undefined}
+          className="text-purple-400 hover:underline"
+        >
           {linkMatch[1]}
         </a>
       );

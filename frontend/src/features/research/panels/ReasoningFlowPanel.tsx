@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { GitBranch } from 'lucide-react';
 import MermaidDiagram from '../../../ui/MermaidDiagram';
+import { ExpandableText } from '../../../ui';
 import type { AnalyzeResult } from '../types';
 
 interface ReasoningFlowPanelProps {
@@ -49,10 +50,12 @@ export const ReasoningFlowPanel: React.FC<ReasoningFlowPanelProps> = ({ analyzeR
         {analyzeResult.branches.map((b) => (
           <div
             key={b.branch_id}
-            className="text-xs bg-black/30 rounded px-2 py-1 flex items-center gap-2"
+            className="text-xs bg-black/30 rounded px-2.5 py-1.5 flex items-start gap-2 max-w-md"
           >
-            <span className="text-gray-300 font-mono">{(b.confidence * 100).toFixed(0)}%</span>
-            <span className="text-gray-500">{b.hypothesis.slice(0, 60)}</span>
+            <span className="text-gray-300 font-mono font-semibold shrink-0">{(b.confidence * 100).toFixed(0)}%</span>
+            <span className="text-gray-400">
+              <ExpandableText text={b.hypothesis} maxChars={80} />
+            </span>
           </div>
         ))}
       </div>

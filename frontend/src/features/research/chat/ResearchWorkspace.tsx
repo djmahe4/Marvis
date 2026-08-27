@@ -153,7 +153,17 @@ export const ResearchWorkspace: React.FC<ResearchWorkspaceProps> = ({
 
   const handleSend = (message: string, useSearch: boolean) => {
     if (!activeSessionId) {
-      handleNewResearch();
+      createSessionMutation.mutate(
+        { name: message.slice(0, 40) || 'New Research', reasoningConfig },
+        {
+          onSuccess: (newSession) => {
+            onSessionChange?.(newSession.session_id);
+            if (useSearch) {
+              setTrayOpen(true);
+            }
+          },
+        }
+      );
       return;
     }
     if (useSearch) {
