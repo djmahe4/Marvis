@@ -192,6 +192,68 @@ Creates a new wiki article and automatically captures a temporal snapshot of the
   }
   ```
 
+### `GET /api/v1/wiki/vault`
+Lists the full Wiki Vault folder tree — durable, disk-persisted (`MARVIS_DATA_DIR/vault/*.md`), distinct from the flat `/api/v1/wiki` above.
+
+* **Response**:
+  ```json
+  {
+    "documents": [
+      {
+        "id": "Research/Phishing Trends",
+        "folder": "Research",
+        "title": "Phishing Trends",
+        "content": "---\ntags: [phishing]\n---\n\n# Phishing Trends\n...",
+        "body": "# Phishing Trends\n...",
+        "frontmatter": { "tags": ["phishing"], "sources": ["https://..."], "session_id": "...", "chaos": { "branches": 3, "entanglement_strength": 0.1 } },
+        "headings": ["Phishing Trends"],
+        "wikilinks": [],
+        "updated_at": "2026-08-04T15:10:58+00:00"
+      }
+    ],
+    "folders": ["/", "Research"]
+  }
+  ```
+
+### `POST /api/v1/wiki/vault/save`
+Creates or overwrites a vault document. `tags`/`sources`/`session_id`/`chaos` are merged into the document's YAML frontmatter (creating a frontmatter block if `content` doesn't already have one) before it's written to disk.
+
+* **Request Body**:
+  ```json
+  {
+    "folder": "Research",
+    "title": "Phishing Trends",
+    "content": "# Phishing Trends\n...",
+    "tags": ["phishing", "threat-intel"],
+    "sources": ["https://example.com/post-1"],
+    "session_id": "b1e2...",
+    "chaos": { "branches": 3, "entanglement_strength": 0.1 }
+  }
+  ```
+* **Response**: the saved document (same shape as one entry in `GET /api/v1/wiki/vault`'s `documents[]`).
+
+### `GET /api/v1/wiki/vault/tags`
+Lists every distinct tag used across vault documents — backs the library sidebar's tag filter.
+
+* **Response**: `["phishing", "threat-intel"]`
+
+### `GET /api/v1/wiki/vault/search`
+Searches vault documents by title/body text, tag, and/or last-updated date, Grover-amplified when a text query is given.
+
+* **Parameters**: `query` (optional string), `tags` (optional comma-separated string), `since` (optional ISO date string)
+* **Response**: array of documents (same shape as `GET /api/v1/wiki/vault`'s `documents[]`), each with a `score`.
+
+### `DELETE /api/v1/wiki/vault/{doc_id}`
+Deletes a vault document (in-memory and its `.md` file on disk). `doc_id` may contain `/` (folder-qualified), so this route uses a path-matching parameter.
+
+* **Response**: `{ "deleted": "Research/Phishing Trends" }`
+
+### `GET /api/v1/wiki/mentions`
+Returns `@mention` autocomplete candidates (folders, documents, headings) against the Wiki Vault, used by the `@`-mention input in chat and analysis prompts.
+
+* **Parameters**: `q` (optional string)
+* **Response**: `[{ "type": "document", "label": "@Research/Phishing Trends", "value": "@Research/Phishing Trends" }]`
+
 ### `GET /api/v1/timeline`
 Retrieves the chronological list of all saved temporal snapshot points.
 
@@ -390,6 +452,19 @@ Searches previously persisted research sources by URL, domain, or keyword.
 
 * **Parameters**: `query` (optional string)
 
+### `GET /api/v1/research/index`
+A merged, browsable view of every source list (curated defaults plus user-owned) and the persisted sources gathered from them so far — backs the Research Workspace's Sources drawer. Read-only; nothing new is fetched.
+
+* **Response**:
+  ```json
+  {
+    "default_lists": [{ "list_id": null, "name": "mr-r3b00t/cyber_rss", "entries": [{ "url": "..." }], "is_seed": true }],
+    "user_lists": [{ "list_id": "...", "label": "My Custom Sources", "entries": [...], "is_seed": false }],
+    "domain_counts": { "krebsonsecurity.com": 12 },
+    "total_sources": 42
+  }
+  ```
+
 ### `POST /api/v1/research/scrape`
 For sites without an RSS/Atom feed: fetches a homepage, discovers likely post links (filtering out nav/tag/subscribe-style links), then extracts each post's title and text using a readability-style heuristic. Requests to the same domain are throttled (minimum delay between fetches) and `robots.txt` is honored before every fetch.
 
@@ -435,7 +510,62 @@ On-command agentic analysis (never automatic): seeds the quantum reasoning loop 
 
 ---
 
-## 7. Circuit Compilation
+## 7. Research Chat & Grounded Dork Search
+
+Chat-first research workspace: multi-turn session chat with an optional one-shot Google-dorking + search-grounded pass per turn, plus saving selected turns into the Wiki Vault (§3). Chat turns are disk-persisted alongside the session (`research_chat_turns`, cascade-deleted with the session).
+
+### `GET /api/v1/research/sessions/{session_id}/chat`
+Lists all chat turns for a session, oldest first.
+
+* **Response**:
+  ```json
+  [
+    { "turn_id": "...", "session_id": "...", "role": "user", "content": "...", "meta": null, "created_at": "..." },
+    {
+      "turn_id": "...", "session_id": "...", "role": "assistant",
+      "content": "...",
+      "meta": {
+        "dork_queries": ["site:krebsonsecurity.com phishing kit 2026", "..."],
+        "executed_queries": ["phishing kit trends 2026"],
+        "citations": [{ "uri": "https://...", "title": "...", "domain": "krebsonsecurity.com" }],
+        "usage": { "prompt": 812, "candidates": 340, "total": 1152 },
+        "model": "gemini-2.5-flash",
+        "temperature": 0.7,
+        "compression": { "count": 0, "avg_ratio": 1.0, "last_ratio": 1.0 }
+      },
+      "created_at": "..."
+    }
+  ]
+  ```
+
+### `POST /api/v1/research/sessions/{session_id}/chat`
+Posts one user message and returns the assistant's reply. When `use_search` is true, the turn runs the one-shot dork+ground pass (`generate_dorks` → single `google_search`-grounded call) instead of a plain reply, and `meta` on the returned assistant turn carries the transparency payload above. `reasoning_config` (falling back to the session's applied config) maps `branches`/`entanglement_strength` onto the dork count and sampling temperature — the same knobs `/api/v1/research/analyze` reads.
+
+History longer than the recent-context window (12 turns) isn't simply truncated: older turns are folded into one turn via PQDC compression followed by a single LLM summarization call (`condense_history`), so long-running threads stay coherent without the prompt growing unbounded.
+
+* **Request Body**:
+  ```json
+  { "message": "Run a background dork sweep on recent phishing kit trends", "use_search": true, "reasoning_config": null }
+  ```
+* **Response**: the newly created assistant turn (same shape as one entry above).
+* **Errors**: `404` if the session doesn't exist; `429` if the grounding model's daily RPD budget (20/day for `gemini-2.5-flash`) is exhausted; `502` if the model call fails outright.
+
+### `POST /api/v1/research/dork`
+Standalone one-shot dork+ground search, outside any chat thread.
+
+* **Request Body**: `{ "topic": "recent phishing kit trends", "sources": ["https://example.com/post-1"], "count": 5 }`
+* **Response**: same `meta` shape as the chat endpoint's transparency payload, plus `"answer"`.
+* **Errors**: same `429`/`502` semantics as above.
+
+### `POST /api/v1/research/sessions/{session_id}/save-entry`
+Composes selected chat turns (or the whole thread, if `turn_ids` is omitted) into a Wiki Vault document. Citations and dork queries collected from every turn's `meta` are stamped into the frontmatter as `sources`/`dork_queries`, alongside `tags`, `session_id`, and the session's `chaos` params (`branches`/`entanglement_strength`).
+
+* **Request Body**: `{ "title": "Phishing Trends Q3", "folder": "Research", "tags": ["phishing"], "content": null, "turn_ids": [] }`
+* **Response**: the saved vault document (same shape as `POST /api/v1/wiki/vault/save`'s response).
+
+---
+
+## 8. Circuit Compilation
 
 ### `POST /api/v1/circuit/compile`
 Deterministically compiles a placed quantum circuit from the Circuit Builder into a reasoning-loop configuration: no LLM call. `H` gates open superposition branches (capped at the loop's `max_branches`), `CNOT` gates raise `entanglement_strength` (capped at 1.0), any `X` gate sets an `invert` bias flag, and `reasoning_depth` is the longest gate sequence on any single qubit. The resulting config can be passed straight into `/api/v1/research/analyze`.
@@ -459,7 +589,7 @@ Deterministically compiles a placed quantum circuit from the Circuit Builder int
 
 ---
 
-## 8. Research Sessions & Cluster Board
+## 9. Research Sessions & Cluster Board
 
 Disk-persisted, resumable research state. A session captures curated-pipeline step results, the custom aggregate result, scrape results, the on-command analyze result, the applied reasoning config, and its cluster board — everything needed to pause a research pass and resume it later, including after a full backend restart. Returns `503` if persistence is disabled (`MARVIS_PERSIST=0`).
 
@@ -541,7 +671,7 @@ Removes a source from a cluster — what dropping it back on "Unassigned" calls.
 
 ---
 
-## 9. Personas (Agents that Evolve)
+## 10. Personas (Agents that Evolve)
 
 Personas are disk-persisted agent definitions with system prompts, evolving beliefs, interaction history, and per-topic competence tracking. The 5 seeded personas (`Quantum Researcher`, `Security Analyst`, `Knowledge Curator (Fast)`, `Knowledge Curator`, `Research Scout`) are forked into user-editable copies.
 
@@ -587,7 +717,7 @@ Rebuild the agent registry from the database (no restart needed).
 
 ---
 
-## 10. Quantum Circuits (Persona Reasoning DNA)
+## 11. Quantum Circuits (Persona Reasoning DNA)
 
 Circuits are disk-persisted gate grids (qubit lanes, gates at column positions, optional persona bindings per lane). Each lane's gates map to reasoning loop parameters: H → branches, CNOT → entanglement, X → adversarial stance, RY → intensity, MEASURE → requires HITL.
 
@@ -615,7 +745,7 @@ Execute a circuit: column-by-column reasoning loop, one task submitted per bound
 
 ---
 
-## 11. Source Lists (User-Owned & Seeded)
+## 12. Source Lists (User-Owned & Seeded)
 
 User-customizable source lists, with the 9 curated cybersecurity sources seeded as read-only examples (forkable into editable copies).
 
@@ -636,7 +766,7 @@ Add/update/remove individual URLs within a list.
 
 ---
 
-## 12. Ingest (Universal Input)
+## 13. Ingest (Universal Input)
 
 Text, images, URLs, or GitHub source lists; stored to disk (images in `marvis_data/uploads/YYYY/MM/`), indexed by SQLite, dispatchable to downstream actions (analyze, add to source list, seed circuit).
 
@@ -657,7 +787,7 @@ Dispatch to downstream: `{action: "analyze" | "add_to_list" | "seed_circuit", ..
 
 ---
 
-## 13. Study (Stubs: Ebbinghaus, Eisenhower, Pomodoro)
+## 14. Study (Stubs: Ebbinghaus, Eisenhower, Pomodoro)
 
 Reserved tables and pure scheduler functions; no UI this phase.
 
@@ -672,7 +802,7 @@ Pomodoro focus session tracking (stub).
 
 ---
 
-## 14. GenAI Model Metrics
+## 15. GenAI Model Metrics
 
 ### `GET /api/v1/genai/rpd/{model}` 
 Current RPD usage for a model.
@@ -684,7 +814,7 @@ List all available models.
 
 ---
 
-## 15. Persistent Logs
+## 16. Persistent Logs
 
 ### `GET /api/v1/logs`
 Reads the last N log lines from `marvis.log` on disk — persists task/reasoning/websocket events across backend restarts.
@@ -701,7 +831,7 @@ Reads the last N log lines from `marvis.log` on disk — persists task/reasoning
 
 ---
 
-## 16. Live WebSockets Connection
+## 17. Live WebSockets Connection
 
 ### `WS /ws/agents`
 Initiate a WebSocket handshake to stream system and agent loop event changes.
@@ -710,3 +840,91 @@ Initiate a WebSocket handshake to stream system and agent loop event changes.
   * **Submitted**: `{"type": "task_queued", "task_id": "...", "task": {...}}`
   * **Running**: `{"type": "task_running", "task_id": "...", "task": {...}}`
   * **Completed**: `{"type": "task_completed", "task_id": "...", "task": {...}}`
+
+---
+
+## 18. Voice & Speech Processing Engine
+
+### `POST /api/v1/voice/transcribe`
+Transcribes uploaded audio files or base64 streams using local OpenAI Whisper (`whisper-base`, `whisper-turbo`) with spectral confidence scoring, vocabulary level breakdown, and phonetic IPA feedback.
+
+* **Request Body**:
+  ```json
+  {
+    "audio_base64": "<base64-pcm-or-wav>",
+    "mime_type": "audio/wav",
+    "language": "en",
+    "model": "whisper-large-v3"
+  }
+  ```
+* **Response**:
+  ```json
+  {
+    "text": "Quantum teleportation protocol analysis.",
+    "language": "en",
+    "confidence": 0.96,
+    "vocabulary_feedback": [
+      { "word": "teleportation", "cefr_level": "C1", "suggestion": "Stress third syllable" }
+    ],
+    "pronunciation_feedback": [
+      { "word": "teleportation", "phonetic_ipa": "/ˌtɛlɪpɔːˈteɪʃən/", "accuracy_score": 0.96 }
+    ],
+    "model": "whisper-base"
+  }
+  ```
+
+### `POST /api/v1/voice/synthesize`
+Synthesizes speech with IPA phoneme guidance.
+
+### `GET /api/v1/voice/settings`
+Returns supported STT models, TTS voices, and audio capabilities.
+
+---
+
+## 19. Cognitive Wellness & Grounding
+
+### `GET /api/v1/wellness/grounding?technique=five_senses`
+Returns step-by-step 5-4-3-2-1 sensory grounding, 4-7-8 box breathing timers, or CBT cognitive reframing prompts.
+
+### `POST /api/v1/wellness/pattern-check`
+Analyzes recent interaction patterns to detect cognitive loops or obsessive reassurance-seeking behavior.
+
+---
+
+## 20. Reader Jobs & Robots.txt Ingestion
+
+### `POST /api/v1/reader/deploy`
+Asynchronously ingests blogs, external documentation, or arXiv HTML5 papers (`https://arxiv.org/html/...`), respecting `robots.txt` rules and falling back gracefully to user-provided manual text.
+
+* **Request Body**:
+  ```json
+  {
+    "url": "https://arxiv.org/html/2403.99999v1",
+    "job_type": "arxiv",
+    "raw_text": null
+  }
+  ```
+* **Response**:
+  ```json
+  {
+    "job_id": "job_1724750000",
+    "status": "pending"
+  }
+  ```
+
+### `GET /api/v1/reader/jobs/{job_id}`
+Returns job status, progress %, generated Ebbinghaus flashcards, and compiled WikiVault markdown path.
+
+---
+
+## 21. Episodic & Semantic Memory
+
+### `GET /api/v1/memory/persona`
+Retrieves the user's persistent learning persona, cognitive depth, and preferred analogy domains.
+
+### `POST /api/v1/memory/persona`
+Updates user learning style and analogy domains.
+
+### `GET /api/v1/memory/search?q={query}`
+Searches persistent semantic facts stored across sessions.
+
