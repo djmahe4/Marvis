@@ -6,7 +6,7 @@ from dataclasses import asdict
 from typing import Any
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
 from marvis.api import deps
 from marvis.api.schemas import (
@@ -92,3 +92,54 @@ async def collapse_measurement(
         reasoning_store.save_session(session_id, session["step"], [collapsed])
     await deps.get_ws_hub().broadcast({"type": "measurement", "session_id": session_id})
     return {"branch": asdict(collapsed)}
+
+
+@router.post("/{session_id}/pause")
+async def pause_session(session_id: str) -> dict[str, Any]:
+    """Pause an active reasoning session on the backend."""
+    reasoning_sessions = deps.get_reasoning_sessions()
+    session = reasoning_sessions.get(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="session not found")
+    session["status"] = "paused"
+    await deps.get_ws_hub().broadcast({
+        "type": "session_paused",
+        "session_id": session_id,
+    })
+    return {"session_id": session_id, "status": "paused"}
+
+
+@router.post("/{session_id}/resume")
+async def resume_session(session_id: str) -> dict[str, Any]:
+    """Resume a paused reasoning session on the backend."""
+    reasoning_sessions = deps.get_reasoning_sessions()
+    session = reasoning_sessions.get(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="session not found")
+    session["status"] = "running"
+    await deps.get_ws_hub().broadcast({
+        "type": "session_resumed",
+        "session_id": session_id,
+    })
+    return {"session_id": session_id, "status": "running"}
+
+
+@router.get("/{session_id}")
+async def get_reasoning_snapshot(
+    session_id: str,
+    reasoning_sessions: dict[str, Any] = Depends(deps.get_reasoning_sessions),
+) -> dict[str, Any]:
+    """Return current reasoning snapshot for a session."""
+    session = reasoning_sessions.get(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="session not found")
+    branches = session.get("branches", [])
+    serialized_branches = [
+        asdict(b) if hasattr(b, "__dataclass_fields__") else b for b in branches
+    ]
+    return {
+        "session_id": session_id,
+        "step": session.get("step", 0),
+        "status": session.get("status", "running"),
+        "branches": serialized_branches,
+    }

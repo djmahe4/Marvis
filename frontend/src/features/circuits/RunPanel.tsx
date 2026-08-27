@@ -1,19 +1,13 @@
-// frontend/src/features/circuits/RunPanel.tsx
-// Runs a persisted circuit (POST /api/v1/circuits/{id}/run) and shows both
-// the quantum-reasoning branch state (confidence/stance/evidence) AND the
-// actual per-lane persona task output -- the run response only carries
-// `task_ids`, not the generated text, since each bound lane's task executes
-// asynchronously via the TaskOrchestrator. Before this, Circuit Studio never
-// called useRunCircuit at all, so there was no way to see task output at any
-// point in a circuit's reasoning.
 import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Play } from 'lucide-react';
 import Panel from '../../ui/Panel';
 import Button from '../../ui/Button';
-import Input from '../../ui/Input';
+import MentionInput from '../../ui/MentionInput';
 import Badge from '../../ui/Badge';
 import { useRunCircuit } from './hooks';
 import { useTask } from '../agents/hooks';
+import MeasurePanel from './MeasurePanel';
 
 interface RunPanelProps {
   circuitId: string;
@@ -63,10 +57,20 @@ const TaskOutput: React.FC<{ taskId: string }> = ({ taskId }) => {
 
 export const RunPanel: React.FC<RunPanelProps> = ({ circuitId }) => {
   const [prompt, setPrompt] = useState('Analyze this topic');
+  const navigate = useNavigate();
   const runMutation = useRunCircuit();
 
   const handleRun = () => {
-    runMutation.mutate({ circuitId, prompt, urls: [] });
+    runMutation.mutate(
+      { circuitId, prompt, urls: [] },
+      {
+        onSuccess: (data) => {
+          if (data.session_id) {
+            navigate(`/run/${data.session_id}`);
+          }
+        },
+      }
+    );
   };
 
   return (
@@ -74,11 +78,11 @@ export const RunPanel: React.FC<RunPanelProps> = ({ circuitId }) => {
       <div className="flex items-center justify-between mb-3">
         <h3 className="text-sm font-semibold text-gray-300">Run circuit</h3>
         <div className="flex gap-2">
-          <Input
+          <MentionInput
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
             className="w-64"
-            placeholder="Prompt for this run"
+            placeholder="Prompt for this run (@ to mention)"
           />
           <Button variant="primary" onClick={handleRun} disabled={runMutation.isPending}>
             <Play className="w-4 h-4 inline mr-1" /> Run
@@ -141,10 +145,11 @@ export const RunPanel: React.FC<RunPanelProps> = ({ circuitId }) => {
             </div>
           )}
 
-          {runMutation.data.requires_hitl && (
-            <p className="text-xs text-amber-400">
-              This run halted at a MEASURE gate and awaits a human review/collapse decision.
-            </p>
+          {runMutation.data.requires_hitl && runMutation.data.session_id && (
+            <MeasurePanel
+              sessionId={runMutation.data.session_id}
+              branches={runMutation.data.branches}
+            />
           )}
         </div>
       )}

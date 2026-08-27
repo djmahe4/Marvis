@@ -33,6 +33,9 @@ def _is_placeholder_key(key: Optional[str]) -> bool:
     return any(marker in lowered for marker in _PLACEHOLDER_KEY_MARKERS)
 
 
+import json
+from pathlib import Path
+
 @dataclass(slots=True)
 class TpmVerdict:
     """Result of `RateLimiter.check_and_wait`: whether the caller can proceed
@@ -46,7 +49,7 @@ class TpmVerdict:
 
 class RateLimiter:
     """
-    Handles RPM, RPD and per-model TPM.
+    Handles RPM, RPD and per-model TPM with JSON disk persistence for RPD.
     """
 
     def __init__(
@@ -58,16 +61,18 @@ class RateLimiter:
         rpd_limits: Optional[Dict[str, int]] = None,
         tpm_limits: Optional[Dict[str, int]] = None,
         window_seconds: float = 60.0,
+        persist_path: Optional[Path | str] = None,
     ):
         self.rpm = rpm
         self.default_tpm = tpm if tpm is not None else default_tpm
         self.window = window_seconds
         self.lock = threading.Lock()
+        self.persist_path = Path(persist_path) if persist_path else Path(os.environ.get("MARVIS_DATA_DIR", "marvis_data")) / "rpd_usage.json"
 
         # Requests-per-day limits (custom user limits take priority)
         default_rpd = {
             "gemma-4-31b-it": 1500,
-            "gemma-4-27b-a4b": 1500,
+            "gemma-4-26b": 1500,
             "gemini-3.1-flash-lite": 500,
             "gemini-3.5-flash-lite": 500,
             "gemini-2.5-flash": 20,
@@ -79,7 +84,7 @@ class RateLimiter:
         default_tpm_limits = {
             # Gemma family – tight limit
             "gemma-4-31b-it": 16_000,
-            "gemma-4-27b-a4b": 16_000,
+            "gemma-4-26b": 16_000,
 
             # Gemini Flash family – 250k
             "gemini-2.5-flash": 250_000,
@@ -94,6 +99,8 @@ class RateLimiter:
         self.tpm_windows: Dict[str, Deque[Tuple[float, int]]] = {}
         self.rpd_counts: Dict[str, int] = {}
         self.start_date = time.strftime("%Y-%m-%d")
+
+        self._load_rpd_from_disk()
 
     def list_models(self) -> list[str]:
         """Return a list of all models with specific RPD or TPM limits."""
@@ -114,12 +121,42 @@ class RateLimiter:
 
         return self.default_tpm
 
+    def _load_rpd_from_disk(self) -> None:
+        """Load persistent RPD counts from disk if available."""
+        if not self.persist_path:
+            return
+        try:
+            if self.persist_path.exists():
+                with open(self.persist_path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict) and data.get("date") == self.start_date:
+                    self.rpd_counts = data.get("rpd_counts", {})
+                    logging.info(f"Loaded persistent RPD counts from {self.persist_path}: {self.rpd_counts}")
+                else:
+                    logging.info("RPD persistent date mismatch or stale data. Resetting RPD counts.")
+                    self.rpd_counts = {}
+                    self._save_rpd_to_disk()
+        except Exception as err:
+            logging.warning(f"Failed to load RPD counts from {self.persist_path}: {err}")
+
+    def _save_rpd_to_disk(self) -> None:
+        """Persist current RPD counts to disk."""
+        if not self.persist_path:
+            return
+        try:
+            self.persist_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(self.persist_path, "w", encoding="utf-8") as f:
+                json.dump({"date": self.start_date, "rpd_counts": self.rpd_counts}, f, indent=2)
+        except Exception as err:
+            logging.warning(f"Failed to save RPD counts to {self.persist_path}: {err}")
+
     def _reset_rpd_if_new_day(self) -> None:
         current_date = time.strftime("%Y-%m-%d")
         if current_date != self.start_date:
             logging.info("New day detected. Resetting RPD counts.")
             self.rpd_counts = {}
             self.start_date = current_date
+            self._save_rpd_to_disk()
 
     def _prune_rpm(self, model: str, now: float) -> None:
         if model not in self.rpm_windows:
@@ -217,6 +254,7 @@ class RateLimiter:
                 self.tpm_windows[model].append((now, tokens_used))
 
             self.rpd_counts[model] = self.rpd_counts.get(model, 0) + 1
+            self._save_rpd_to_disk()
 
             tpm_limit = self._get_tpm_limit(model)
             logging.info(

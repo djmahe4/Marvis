@@ -4,7 +4,7 @@ import { apiBase } from '../../lib/api';
 
 const MODELS = [
   'gemma-4-31b-it',
-  'gemma-4-27b-a4b-it',
+  'gemma-4-26b',
   'gemini-3.1-flash-lite',
   'gemini-3.5-flash-lite',
 ];

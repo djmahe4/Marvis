@@ -4,10 +4,12 @@
 // payload and session-restore state); topic/status/in-flight are local UI
 // state since they aren't persisted.
 import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Zap } from 'lucide-react';
 import type { ReasoningConfig } from '../../../types';
 import type { AnalyzeResult } from '../types';
 import { useAnalyze } from '../hooks';
+import MentionInput from '../../../ui/MentionInput';
 
 interface AnalyzePanelProps {
   reasoningConfig?: ReasoningConfig | null;
@@ -24,6 +26,7 @@ const AnalyzePanel: React.FC<AnalyzePanelProps> = ({
 }) => {
   const [analyzeTopic, setAnalyzeTopic] = useState('');
   const [analyzeStatus, setAnalyzeStatus] = useState('');
+  const navigate = useNavigate();
   const analyzeMutation = useAnalyze();
 
   const handleAnalyze = async () => {
@@ -41,9 +44,11 @@ const AnalyzePanel: React.FC<AnalyzePanelProps> = ({
       });
       onAnalyzeResultChange(data);
       setAnalyzeStatus(
-        `Task ${data.task_id} dispatched with ${data.branches.length} branch(es). ` +
-          `Watch progress in the Dashboard tab's Agent Orchestrator Visualizer.`
+        `Task ${data.task_id} dispatched — ${data.branches.length} branch(es) initialised. See reasoning flow below.`
       );
+      if (data.session_id) {
+        navigate(`/run/${data.session_id}`);
+      }
     } catch (err) {
       console.error(err);
       setAnalyzeStatus('Error starting analysis.');
@@ -63,10 +68,10 @@ const AnalyzePanel: React.FC<AnalyzePanelProps> = ({
         from aggregated/scraped results above.
       </p>
       <div className="flex flex-col md:flex-row gap-4">
-        <input
+        <MentionInput
           type="text"
           className="input-glass flex-1"
-          placeholder="Optional topic (e.g. 'recent phishing kit trends')"
+          placeholder="Optional topic (e.g. 'recent phishing kit trends', @ for wiki)"
           value={analyzeTopic}
           onChange={(e) => setAnalyzeTopic(e.target.value)}
         />

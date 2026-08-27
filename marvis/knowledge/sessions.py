@@ -75,9 +75,72 @@ class ResearchSessionStore:
                     PRIMARY KEY (cluster_id, item_value)
                 )
             """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS research_chat_turns (
+                    turn_id TEXT PRIMARY KEY,
+                    session_id TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    meta TEXT,
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_chat_session "
+                "ON research_chat_turns(session_id, created_at)"
+            )
             conn.commit()
         finally:
             conn.close()
+
+    def append_turn(self, session_id: str, role: str, content: str, meta: dict | None = None) -> dict:
+        turn_id = str(uuid4())
+        conn = sqlite3.connect(self.db_path)
+        try:
+            conn.execute(
+                """INSERT INTO research_chat_turns (turn_id, session_id, role, content, meta)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (turn_id, session_id, role, content, json.dumps(meta) if meta else None),
+            )
+            conn.execute(
+                "UPDATE research_sessions SET updated_at = CURRENT_TIMESTAMP WHERE session_id = ?",
+                (session_id,),
+            )
+            conn.commit()
+            conn.row_factory = sqlite3.Row
+            row = conn.execute(
+                "SELECT * FROM research_chat_turns WHERE turn_id = ?", (turn_id,)
+            ).fetchone()
+            return self._turn_row_to_dict(row)
+        finally:
+            conn.close()
+
+    def list_turns(self, session_id: str, limit: int | None = None) -> list[dict]:
+        conn = sqlite3.connect(self.db_path)
+        try:
+            conn.row_factory = sqlite3.Row
+            query = (
+                "SELECT * FROM research_chat_turns WHERE session_id = ? "
+                "ORDER BY created_at ASC"
+            )
+            rows = conn.execute(query, (session_id,)).fetchall()
+            turns = [self._turn_row_to_dict(row) for row in rows]
+            if limit is not None and limit > 0:
+                return turns[-limit:]
+            return turns
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _turn_row_to_dict(row) -> dict:
+        return {
+            "turn_id": row["turn_id"],
+            "session_id": row["session_id"],
+            "role": row["role"],
+            "content": row["content"],
+            "meta": json.loads(row["meta"]) if row["meta"] else None,
+            "created_at": row["created_at"],
+        }
 
     def create_session(self, name: str, reasoning_config: dict | None = None) -> dict:
         session_id = str(uuid4())
@@ -252,6 +315,7 @@ class ResearchSessionStore:
                 conn.execute("DELETE FROM research_cluster_members WHERE cluster_id = ?", (cluster_id,))
             conn.execute("DELETE FROM research_clusters WHERE session_id = ?", (session_id,))
             conn.execute("DELETE FROM research_session_steps WHERE session_id = ?", (session_id,))
+            conn.execute("DELETE FROM research_chat_turns WHERE session_id = ?", (session_id,))
             conn.execute("DELETE FROM research_sessions WHERE session_id = ?", (session_id,))
             conn.commit()
         finally:

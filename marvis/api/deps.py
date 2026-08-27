@@ -69,6 +69,10 @@ def get_wiki():
     return resolve("wiki")
 
 
+def get_wiki_vault():
+    return resolve("wiki_vault")
+
+
 def get_temporal_system():
     return resolve("temporal_system")
 

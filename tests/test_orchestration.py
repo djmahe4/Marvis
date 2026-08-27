@@ -18,7 +18,7 @@ def _build_registry() -> AgentRegistry:
     registry.register(
         AgentDefinition(
             name="Security Analyst",
-            model="gemma-4-27b-a4b",
+            model="gemma-4-26b",
             capabilities={"security"},
         )
     )

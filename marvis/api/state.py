@@ -19,6 +19,7 @@ from marvis.agents.task_store import TaskStore
 from marvis.agents.persona_store import PersonaStore
 from marvis.knowledge.temporal import Snapshot, TemporalSnapshotSystem
 from marvis.knowledge.wiki import QuantumWiki
+from marvis.knowledge.wiki_vault import WikiVaultStore
 from marvis.knowledge.cve import CVEFetcher
 from marvis.knowledge.memory import CVEMemory, ResearchMemory
 from marvis.knowledge.research import DEFAULT_SOURCE_LISTS, BlogResearchAggregator
@@ -70,7 +71,7 @@ SEED_PERSONAS: list[dict[str, Any]] = [
     },
     {
         "name": "Security Analyst",
-        "model": "gemma-4-27b-a4b",
+        "model": "gemma-4-26b",
         "capabilities": ["security", "cve", "ctf"],
         "requests_per_minute": 15,
         "requests_per_day": 1500,
@@ -299,6 +300,7 @@ _seed_default_circuit()
 reasoning_sessions: dict[str, dict[str, Any]] = {}
 
 wiki = QuantumWiki(store=wiki_store)
+wiki_vault = WikiVaultStore(vault_dir=(DATA_DIR / "vault") if PERSIST_ENABLED else None)
 temporal_system = TemporalSnapshotSystem(store=temporal_store)
 cve_fetcher = CVEFetcher()
 cve_memory = CVEMemory(db_path=DB_PATH)
@@ -337,6 +339,8 @@ def _restore_persisted_state() -> None:
     wiki.articles.update(wiki_store.load_all())
     if not wiki.articles:
         _seed_default_wiki()
+
+    wiki_vault.load_from_disk()
 
     temporal_system._snapshots = [
         Snapshot(state_id=sid, data=data) for sid, data in temporal_store.load_all()
@@ -380,6 +384,7 @@ __all__ = [
     "orchestrator",
     "reasoning_sessions",
     "wiki",
+    "wiki_vault",
     "temporal_system",
     "cve_fetcher",
     "cve_memory",

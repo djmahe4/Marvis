@@ -223,4 +223,9 @@ tests/*.db
 docs/
 
 # Marvis disk-persisted artefacts (uploaded ingest files, etc.)
-marvis_data/uploads/
+marvis_data/*
+.agents/
+.free-llm-mcp/
+.user_persona.json
+scripts/
+wiki_vault/

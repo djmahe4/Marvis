@@ -27,6 +27,18 @@ NON_ARTICLE_PATH_HINTS = (
 MIN_LINK_TEXT_LENGTH = 15
 MAX_TEXT_LENGTH = 5000
 
+# Many sites 400/403 requests carrying httpx's default `python-httpx/...`
+# User-Agent; a browser-like one avoids that without misrepresenting intent
+# (robots.txt is still honored via the separate MarvisResearchBot token).
+REQUEST_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+    ),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+}
+
 
 class SiteScraper:
     """Scrapes a homepage for its latest posts and extracts readable content
@@ -59,7 +71,7 @@ class SiteScraper:
             parser = RobotFileParser()
             robots_url = f"{urlparse(url).scheme}://{domain}/robots.txt"
             try:
-                response = httpx.get(robots_url, timeout=self.timeout)
+                response = httpx.get(robots_url, headers=REQUEST_HEADERS, timeout=self.timeout)
                 if response.status_code == 200:
                     parser.parse(response.text.splitlines())
                 else:
@@ -85,7 +97,7 @@ class SiteScraper:
             return None
         self._throttle(domain)
         try:
-            response = httpx.get(url, follow_redirects=True, timeout=self.timeout)
+            response = httpx.get(url, headers=REQUEST_HEADERS, follow_redirects=True, timeout=self.timeout)
             if response.status_code == 200:
                 return response.text
             logging.warning(f"Could not fetch {url} (status: {response.status_code})")

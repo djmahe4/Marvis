@@ -21,6 +21,7 @@ from marvis.api.state import (
     ws_hub,
 )
 from marvis.knowledge.research import DEFAULT_SOURCE_LISTS
+from marvis.quantum.circuit_runner import run_circuit
 from marvis.quantum.reasoning import circuit_to_reasoning_config
 
 router = APIRouter()
@@ -126,6 +127,35 @@ def search_research_sources(query: str = "") -> list[dict[str, Any]]:
     return research_memory.search_sources(query)
 
 
+@router.get("/api/v1/research/index")
+def get_research_index() -> dict[str, Any]:
+    """A merged, browsable view of every source list (curated defaults plus
+    user-owned) and the persisted sources gathered from them so far -- backs
+    the Sources drawer's 'GitHub lists / indexed blogs & sites' browser.
+    Read-only over existing stores; nothing new is fetched here."""
+    source_list_store = deps.resolve("source_list_store")
+    user_lists = source_list_store.list_lists() if source_list_store is not None else []
+
+    default_lists = [
+        {"list_id": None, "name": label, "entries": [{"url": u} for u in urls], "is_seed": True}
+        for label, urls in DEFAULT_SOURCE_LISTS.items()
+    ]
+
+    persisted = research_memory.search_sources("")
+    domain_counts: dict[str, int] = {}
+    for source in persisted:
+        domain = source.get("domain")
+        if domain:
+            domain_counts[domain] = domain_counts.get(domain, 0) + 1
+
+    return {
+        "default_lists": default_lists,
+        "user_lists": user_lists,
+        "domain_counts": domain_counts,
+        "total_sources": len(persisted),
+    }
+
+
 @router.post("/api/v1/research/analyze")
 async def analyze_research(request: ResearchAnalyzeRequest) -> dict[str, Any]:
     """On-command agentic analysis: seed the quantum reasoning loop from a
@@ -135,32 +165,84 @@ async def analyze_research(request: ResearchAnalyzeRequest) -> dict[str, Any]:
     if not request.urls and not request.topic:
         raise HTTPException(status_code=400, detail="Provide at least one url or a topic")
 
-    config = request.reasoning_config or circuit_to_reasoning_config(
-        [[], [], []], max_branches=quantum_loop.max_branches
-    )
-    branch_count = config.get("branches", 1)
+    config = request.reasoning_config or {}
+    branch_count = config.get("branches", 3)
     entanglement_strength = config.get("entanglement_strength", 0.1)
+
+    circuit_store = deps.resolve("circuit_store")
+    if not request.reasoning_config and circuit_store is not None:
+        default_circuits = circuit_store.list_circuits()
+        default_c = next((c for c in default_circuits if c.get("name") == "Default Research Pipeline"), None)
+        if default_c is None and default_circuits:
+            default_c = default_circuits[0]
+
+        if default_c:
+            from marvis.api.routers.circuits import _compiled_from_stored
+            compiled = _compiled_from_stored(default_c)
+            return await run_circuit(
+                compiled=compiled,
+                prompt=request.topic or "Synthesize the following research sources",
+                urls=request.urls,
+                quantum_loop=quantum_loop,
+                orchestrator=orchestrator,
+                persona_store=deps.resolve("persona_store"),
+                ws_hub=ws_hub,
+                reasoning_sessions=reasoning_sessions,
+            )
+    import asyncio
 
     session_id = str(uuid4())
     prompt = request.topic or "Synthesize the following research sources"
     candidate_paths = RESEARCH_ANALYSIS_ANGLES[:branch_count]
     branches = quantum_loop.superposition(prompt, candidate_paths)
-    reasoning_sessions[session_id] = {"step": 1, "branches": branches}
+    reasoning_sessions[session_id] = {"step": 1, "branches": branches, "status": "running"}
     reasoning_store = deps.get_reasoning_store()
     if reasoning_store is not None:
         reasoning_store.save_session(session_id, 1, branches)
 
+    # Column 0: Superposition gate
+    await ws_hub.broadcast({
+        "type": "circuit_superposition",
+        "session_id": session_id,
+        "column": 0,
+        "step": 1,
+        "branches": [asdict(b) for b in branches]
+    })
+    await asyncio.sleep(0.8)
+
+    # Column 1: Entanglement gate (cross-source synthesis)
     branches = quantum_loop.entanglement(
         branches,
         {"urls": request.urls, "reasoning_config": config},
         step=2,
         entanglement_strength=entanglement_strength,
     )
-    reasoning_sessions[session_id] = {"step": 2, "branches": branches}
+    reasoning_sessions[session_id] = {"step": 2, "branches": branches, "status": "running"}
     if reasoning_store is not None:
         reasoning_store.save_session(session_id, 2, branches)
-    await ws_hub.broadcast({"type": "superposition", "session_id": session_id})
 
+    await ws_hub.broadcast({
+        "type": "circuit_entanglement",
+        "session_id": session_id,
+        "column": 1,
+        "step": 2,
+        "branches": [asdict(b) for b in branches]
+    })
+    await asyncio.sleep(0.8)
+
+    # Column 2: Barrier gate (synchronization checkpoint)
+    branches = quantum_loop.barrier(branches, step=3)
+    reasoning_sessions[session_id] = {"step": 3, "branches": branches, "status": "running"}
+    await ws_hub.broadcast({
+        "type": "circuit_barrier",
+        "session_id": session_id,
+        "column": 2,
+        "step": 3,
+        "branches": [asdict(b) for b in branches]
+    })
+    await asyncio.sleep(0.8)
+
+    # Dispatch to orchestrator
     angle_summary = "; ".join(b.hypothesis for b in branches)
     analysis_prompt = (
         f"Analyze these research sources{f' on {request.topic}' if request.topic else ''}. "
@@ -171,7 +253,12 @@ async def analyze_research(request: ResearchAnalyzeRequest) -> dict[str, Any]:
         task = orchestrator.submit("research", {"prompt": analysis_prompt})
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
-    await ws_hub.broadcast({"type": "task_submitted", "task_id": task.task_id})
+
+    await ws_hub.broadcast({
+        "type": "task_submitted",
+        "session_id": session_id,
+        "task_id": task.task_id
+    })
 
     return {
         "session_id": session_id,

@@ -133,3 +133,42 @@ export function useSearchSources() {
       request<SourceRecord[]>(`/api/v1/research/sources?query=${encodeURIComponent(query)}`),
   });
 }
+
+// --- Wiki -----------------------------------------------------------------
+
+export interface WikiArticle {
+  id: string;
+  title: string;
+  content: string;
+  links: string[];
+  score?: number;
+}
+
+export function useWikiArticles() {
+  return useQuery({
+    queryKey: ['wiki-articles'],
+    queryFn: () => request<WikiArticle[]>('/api/v1/wiki'),
+  });
+}
+
+export function useWikiSearch() {
+  return useMutation({
+    mutationFn: (query: string) =>
+      request<WikiArticle[]>(`/api/v1/wiki?query=${encodeURIComponent(query)}`),
+  });
+}
+
+export function useCreateWikiArticle() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { title: string; content: string; links: string[] }) =>
+      request<WikiArticle>('/api/v1/wiki', {
+        method: 'POST',
+        body,
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['wiki-articles'] });
+    },
+  });
+}
+

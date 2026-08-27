@@ -2,7 +2,7 @@ from marvis.agents.persona_store import PersonaStore
 
 SEED_DEFS = [
     {"name": "Quantum Researcher", "model": "gemma-4-31b-it", "system_prompt": "Think.", "capabilities": ["reasoning"]},
-    {"name": "Security Analyst", "model": "gemma-4-27b-a4b", "capabilities": ["security"]},
+    {"name": "Security Analyst", "model": "gemma-4-26b", "capabilities": ["security"]},
 ]
 
 

@@ -108,6 +108,7 @@ from marvis.api.state import (
     temporal_system,
     wiki,
     wiki_store,
+    wiki_vault,
     ws_hub,
 )
 from marvis.api.ws import handle_status_change
@@ -118,13 +119,18 @@ from marvis.api.routers import (
     cve,
     genai,
     ingest,
+    memory,
     personas,
+    reader,
     reasoning,
     research,
+    research_chat,
     sessions,
     source_lists,
     study,
     tasks,
+    voice,
+    wellness,
     wiki as wiki_router,
 )
 
@@ -144,12 +150,17 @@ app.include_router(tasks.router)
 app.include_router(wiki_router.router)
 app.include_router(cve.router)
 app.include_router(research.router)
+app.include_router(research_chat.router)
 app.include_router(sessions.router)
 app.include_router(source_lists.router)
 app.include_router(ingest.router)
 app.include_router(study.router)
 app.include_router(personas.router)
 app.include_router(genai.router)
+app.include_router(wellness.router)
+app.include_router(reader.router)
+app.include_router(memory.router)
+app.include_router(voice.router)
 
 
 @app.on_event("startup")
@@ -165,6 +176,15 @@ async def _kick_restored_task_scheduling() -> None:
     for any leftover queued rows."""
     if PERSIST_ENABLED:
         orchestrator._schedule()
+
+    # Pre-initialize and warm up Whisper model in background
+    try:
+        from marvis.api.routers.voice import WhisperModelCache
+        import asyncio
+        loop = asyncio.get_running_loop()
+        loop.run_in_executor(None, WhisperModelCache.get_instance().preload, "base")
+    except Exception:
+        pass
 
 
 @app.get("/health")

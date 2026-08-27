@@ -5,6 +5,7 @@
 // AnalyzePanel.
 import React, { useState } from 'react';
 import { Globe } from 'lucide-react';
+import { ExpandableText } from '../../../ui';
 import { useScrapeSite } from '../hooks';
 import type { ScrapeResult } from '../types';
 
@@ -101,10 +102,9 @@ const ScraperPanel: React.FC<ScraperPanelProps> = ({
               >
                 {post.link}
               </a>
-              <p className="text-xs text-gray-400 whitespace-pre-line">
-                {post.text.slice(0, 600)}
-                {post.text.length > 600 ? '…' : ''}
-              </p>
+              <div className="text-xs text-gray-400 whitespace-pre-line mt-1">
+                <ExpandableText text={post.text} maxChars={400} />
+              </div>
             </details>
           ))}
         </div>

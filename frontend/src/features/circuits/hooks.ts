@@ -151,3 +151,23 @@ export function useRunCircuit() {
       }),
   });
 }
+
+export function useMeasure() {
+  return useMutation({
+    mutationFn: (vars: {
+      sessionId: string;
+      selectedBranchId: string;
+      reviewer: string;
+      rationale: string;
+    }) =>
+      request<{ branch: RunCircuitBranch }>(`/api/v1/reasoning/${vars.sessionId}/measure`, {
+        method: 'POST',
+        body: {
+          selected_branch_id: vars.selectedBranchId,
+          reviewer: vars.reviewer,
+          rationale: vars.rationale,
+        },
+      }),
+  });
+}
+

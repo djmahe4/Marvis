@@ -51,6 +51,16 @@ class WikiArticleRequest(BaseModel):
     links: list[str] = Field(default_factory=list)
 
 
+class WikiVaultSaveRequest(BaseModel):
+    folder: str = "/"
+    title: str
+    content: str
+    tags: list[str] = Field(default_factory=list)
+    sources: list[str] = Field(default_factory=list)
+    session_id: str | None = None
+    chaos: dict[str, Any] | None = None
+
+
 class RewindRequest(BaseModel):
     state_id: str
 
@@ -98,6 +108,32 @@ class ResearchAnalyzeRequest(BaseModel):
     urls: list[str] = Field(default_factory=list)
     topic: str | None = None
     reasoning_config: dict[str, Any] | None = None
+
+
+class ResearchChatRequest(BaseModel):
+    """Input payload for one turn of the chat-first research workspace."""
+
+    message: str
+    use_search: bool = False
+    reasoning_config: dict[str, Any] | None = None
+
+
+class ResearchDorkRequest(BaseModel):
+    """Standalone one-shot dork+ground request, outside any chat thread."""
+
+    topic: str
+    sources: list[str] = Field(default_factory=list)
+    count: int = 5
+
+
+class SaveResearchEntryRequest(BaseModel):
+    """Compose selected chat turns (or the whole thread) into a Wiki Vault entry."""
+
+    title: str
+    folder: str = "/"
+    tags: list[str] = Field(default_factory=list)
+    content: str | None = None
+    turn_ids: list[str] = Field(default_factory=list)
 
 
 class ScrapeSiteRequest(BaseModel):
@@ -351,3 +387,30 @@ class EndFocusSessionRequest(BaseModel):
 
     completed: bool = True
     interruptions: int = 0
+
+
+class ResearchChatRequest(BaseModel):
+    """Input payload for multi-turn research chat."""
+
+    message: str
+    use_search: bool = True
+    reasoning_config: dict[str, Any] | None = None
+
+
+class ResearchDorkRequest(BaseModel):
+    """Input payload for standalone Google-dorking search."""
+
+    topic: str
+    sources: list[str] = Field(default_factory=list)
+    count: int = 5
+    temperature: float = 0.7
+
+
+class SaveResearchEntryRequest(BaseModel):
+    """Input payload for saving selected turns to the durable Wiki Vault."""
+
+    title: str
+    folder: str = "/"
+    tags: list[str] = Field(default_factory=list)
+    turn_ids: list[str] = Field(default_factory=list)
+

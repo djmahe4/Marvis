@@ -78,7 +78,7 @@ graph TD
     Task[Client Task] -->|Requests capability| Registry[Agent Registry]
     
     Registry -->|reasoning, code, quantum| Agent1["Quantum Researcher (gemma-4-31b-it)"]
-    Registry -->|security, cve, ctf| Agent2["Security Analyst (gemma-4-27b-a4b)"]
+    Registry -->|security, cve, ctf| Agent2["Security Analyst (gemma-4-26b)"]
     Registry -->|search, terminology, wiki - round-robin| Agent3a["Knowledge Curator Fast (gemini-3.5-flash-lite)"]
     Registry -->|search, terminology, wiki - round-robin| Agent3b["Knowledge Curator (gemini-3.1-flash-lite)"]
     Registry -->|research, search| Agent4["Research Scout (gemini-3.1-flash-lite)"]
@@ -141,7 +141,43 @@ graph TD
 
 ---
 
-## 5. Research Aggregation Pipeline (separate from the two core loops)
+## 5. Research Chat & Grounded Dork Search (chat-first workspace)
+
+The Research Workspace is chat-first: a multi-turn conversation per session, with an optional per-turn "run background search" pass. This is a separate flow from both core loops above — it's a stateless two-stage agent call, not a reasoning-loop branch/entanglement/measurement cycle.
+
+```mermaid
+graph TD
+    UserMsg([User message]) --> AppendUser["Append turn (role=user)"]
+    AppendUser --> HistCheck{"History > 12 turns?"}
+    HistCheck -->|No| PlainHistory["Use turns as-is"]
+    HistCheck -->|Yes| Condense["condense_history(): PQDC-compress overflow turns, then one LLM summarization call"]
+    Condense --> FoldedHistory["[summary turn] + last 12 turns verbatim"]
+
+    PlainHistory --> SearchToggle{use_search?}
+    FoldedHistory --> SearchToggle
+
+    SearchToggle -->|No| PlainReply["Plain generate_content() reply"]
+    SearchToggle -->|Yes| Dorks["generate_dorks(): cheap model emits site:/filetype:/inurl:/intitle:/after: queries"]
+    Dorks --> Grounded["grounded_answer(): single call w/ google_search tool attached"]
+    Grounded --> Extract["Extract grounding_metadata: executed queries, citations, usage"]
+
+    PlainReply --> AppendAssistant["Append turn (role=assistant, meta=...)"]
+    Extract --> AppendAssistant
+    AppendAssistant --> UI["Chat UI: 'How this was answered' disclosure + Search Tray"]
+
+    AppendAssistant --> SaveEntry["POST .../save-entry: selected turns -> Wiki Vault"]
+    SaveEntry -->|frontmatter: tags/sources/session_id/chaos/dork_queries| Vault[(Wiki Vault, markdown on disk)]
+```
+
+**Why condense rather than truncate**: dropping the oldest turns outright silently discards context a later reply might need (an earlier conclusion, a source mentioned once). Folding them into one PQDC-compressed + LLM-summarized turn keeps the gist while bounding prompt growth — the same "compress under pressure, don't just cut" philosophy `GenAIClient.generate_content` already applies when a request itself is too large for a model's TPM window, reused here at the conversation-history layer.
+
+**Why dorks are hints, not a script**: `generate_dorks` proposes queries, but the grounded call hands them to the model as suggestions alongside the actual question — the model (via the attached `google_search` tool) decides what to actually search for. `executed_queries` in the response can therefore differ from `dork_queries`; both are shown in the transparency disclosure so it's clear what was proposed versus what Google actually ran.
+
+**Chaos mapping**: the session's `reasoning_config` (`branches`, `entanglement_strength` — the same fields §4's circuit compiler produces) maps onto the dork count and the grounded call's sampling `temperature`, so the Circuit Studio's chaos/quantum controls influence search behavior even though grounded search itself sits outside the reasoning loop.
+
+---
+
+## 6. Research Aggregation Pipeline (separate from the two core loops)
 
 Source discovery/aggregation is a standalone deterministic pipeline, not part of the quantum reasoning or orchestration loops — it only feeds *inputs* (URLs/topics) into `/api/v1/research/analyze` above.
 
@@ -166,20 +202,21 @@ graph TD
 
 ---
 
-## 6. Disk Persistence & Restart Semantics
+## 7. Disk Persistence & Restart Semantics
 
-Every in-memory structure above (`wiki.articles`, `temporal_system._snapshots`, `quantum_loop.memory._timeline`, `reasoning_sessions`, and the orchestrator's `_tasks`/`_queue`) plus user-created objects (personas, circuits, source lists, ingest items) is write-through persisted to SQLite. The in-memory objects remain the source of truth for every read — persistence only mirrors writes to disk and restores from it once, at boot, before any request is served. Ingest images are stored on disk in `MARVIS_DATA_DIR/uploads/YYYY/MM/`.
+Every in-memory structure above (`wiki.articles`, `temporal_system._snapshots`, `quantum_loop.memory._timeline`, `reasoning_sessions`, and the orchestrator's `_tasks`/`_queue`) plus user-created objects (personas, circuits, source lists, ingest items, research chat turns) is write-through persisted to SQLite. The Wiki Vault (`wiki_vault`) is the one exception: it write-through persists to individual markdown files under `MARVIS_DATA_DIR/vault/` instead of SQLite, so a document is portable/editable outside Marvis and readable directly off disk. In every case the in-memory objects remain the source of truth for reads — persistence only mirrors writes and restores from disk once, at boot, before any request is served. Ingest images are stored on disk in `MARVIS_DATA_DIR/uploads/YYYY/MM/`.
 
 ```mermaid
 graph TD
-    Boot([Process Start]) --> Config["Resolve MARVIS_DB_PATH / MARVIS_PERSIST"]
-    Config -->|disabled| InMemoryOnly["All stores = None -- original in-memory-only behavior"]
+    Boot([Process Start]) --> Config["Resolve MARVIS_DB_PATH / MARVIS_DATA_DIR / MARVIS_PERSIST"]
+    Config -->|disabled| InMemoryOnly["All stores = None -- original in-memory-only behavior; vault_dir = None too"]
     Config -->|enabled| BuildStores["Construct TemporalStore, WikiStore, ReasoningStore, TaskStore, SessionStore, ClusterStore"]
 
     BuildStores --> RestoreWiki["Restore wiki.articles from disk"]
     RestoreWiki -->|empty| SeedWiki["Seed the 3 default articles (only if nothing was restored)"]
     RestoreWiki -->|non-empty| SkipSeed[Skip seeding]
 
+    BuildStores --> RestoreVault["wiki_vault.load_from_disk(): parse every *.md under vault_dir directly into self.documents (not via save_document, which would re-write every file just read back)"]
     BuildStores --> RestoreTemporal["Restore temporal_system._snapshots"]
     BuildStores --> RestoreReasoning["Restore quantum_loop.memory._timeline + reasoning_sessions"]
     BuildStores --> MarkOrphans["mark_orphaned_running(): any task persisted RUNNING -> INTERRUPTED"]
@@ -192,11 +229,13 @@ graph TD
 
 **Why a RUNNING task becomes INTERRUPTED, not requeued or silently completed**: a task that was `RUNNING` when the process died has no surviving asyncio task behind it. Leaving it `RUNNING` would permanently consume a concurrency slot against `max_parallel`, deadlocking the orchestrator after enough crashes. Auto-requeuing it would re-fire a rate-limited, non-idempotent Gemini call. Marking it `COMPLETED` would lie about work that never finished. `INTERRUPTED` is therefore a new terminal `TaskStatus` — honest, frees the slot, and keeps enough state (`payload`, `assigned_agent`) that a future manual retry is a one-line `orchestrator.submit(task.capability, task.payload)`.
 
-**Resumable research sessions** (§5's aggregation pipeline output) persist separately from the two core loops, under `research_sessions`/`research_session_steps`/`research_clusters`/`research_cluster_members` — a named session captures curated-pipeline step order/results, the custom aggregate result, scrape results, the analyze result, and the applied reasoning config, so the Research tab's step-through workflow can be paused and resumed, including across a full backend restart.
+**Resumable research sessions** (§6's aggregation pipeline output) persist separately from the two core loops, under `research_sessions`/`research_session_steps`/`research_clusters`/`research_cluster_members` — a named session captures curated-pipeline step order/results, the custom aggregate result, scrape results, the analyze result, and the applied reasoning config, so the Research tab's step-through workflow can be paused and resumed, including across a full backend restart.
+
+**Research chat turns** (§5) persist under `research_chat_turns`, keyed by `session_id` and cascade-deleted with it — each turn's `meta` (dork queries, citations, usage, chaos temperature) is stored as JSON alongside its `content`, so reloading a session's chat restores the full transparency trail, not just the text.
 
 ---
 
-## 7. Quantum-Inspired Concepts in LLM Workflows
+## 8. Quantum-Inspired Concepts in LLM Workflows
 
 Rather than abstract quantum physics definitions, here is what these concepts do in practice during LLM reasoning workflows, along with an example.
 
@@ -233,3 +272,102 @@ An external task runs a benchmark query or security analysis and discovers a new
 The reviewer reviews the logs:
 *   **Review Decision**: `{"selected_branch_id": "b3", "reviewer": "Architect", "rationale": "Must guarantee strict serialization to prevent financial transaction race conditions."}`
 *   **Outcome**: The superposition collapses. Branches `b1` and `b2` are discarded, and only `b3` is returned as the final architecture design.
+
+---
+
+## 8. Offline Whisper STT & Voice Feedback Loop
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant Browser as VoiceController (Web Speech)
+    participant FastAPI as Marvis Voice API
+    participant Cache as WhisperModelCache
+    participant Torch as PyTorch / Whisper Engine
+
+    Note over FastAPI,Cache: Server Boot / Lifespan Event
+    FastAPI->>Cache: preload("base") in background
+    Cache->>Torch: whisper.load_model("base", in_memory=True)
+    Torch-->>Cache: Model Ready in Host RAM
+
+    User->>Browser: Speaks question / prompt
+    alt Web Speech API supported
+        Browser-->>Browser: Live Speech Recognition
+    else Web Speech unavailable / offline fallback
+        Browser->>FastAPI: POST /api/v1/voice/transcribe (audio bytes)
+        FastAPI->>Cache: get_model("base")
+        Cache-->>FastAPI: Reused Model Instance (Zero disk I/O)
+        FastAPI->>Torch: model.transcribe(audio_file)
+        Torch-->>FastAPI: {text, confidence, timestamps}
+        FastAPI-->>Browser: {text, vocabulary_feedback, pronunciation_ipa}
+    end
+    Browser->>User: Transcribed Text populated in Chat Input
+```
+
+---
+
+## 9. Single-Chat Dynamic Visualization Lifecycle
+
+```mermaid
+graph TD
+    UserQuery([User Input via Voice or Text]) --> ChatHub[UnifiedChatInterface]
+    ChatHub --> BackendQuery[API /api/v1/research/chat/message]
+    
+    BackendQuery --> ToolRouter{Tool / Output Classifier}
+    
+    ToolRouter -->|Bloch Math / Gate Ops| BlochOut[Return bloch_theta & bloch_phi]
+    ToolRouter -->|DFIR Cyber Scenario| DfirOut[Return dfir_nodes & incident topology]
+    ToolRouter -->|Code Execution| SandboxOut[Return sandbox_code & language]
+    ToolRouter -->|RAG Ingestion / Retrieval| RagOut[Return context_transparency chunks]
+    ToolRouter -->|Spaced Review| StudyOut[Return review_deck & question]
+    ToolRouter -->|Neurodivergent Calm| GroundingOut[Return grounding_technique]
+    
+    BlochOut --> RenderBloch[Inline React Three Fiber Bloch Sphere]
+    DfirOut --> RenderDfir[Inline 3D DFIR Forensics Attack Graph]
+    SandboxOut --> RenderSandbox[Inline Live Sandbox Runner]
+    RagOut --> RenderRag[Inline RAG Context Inspector with URL Redirect Checks]
+    StudyOut --> RenderDeck[Inline SM-2 Ebbinghaus Flashcards]
+    GroundingOut --> RenderGround[Inline 5-4-3-2-1 Sensory / Box Breathing Widget]
+```
+
+---
+
+## 10. `robots.txt` & arXiv HTML5 Paper Ingestion
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant Worker as ReaderJobWorker
+    participant Robot as RobotFileParser
+    participant HTTP as Secure Fetcher (SSRF Protected)
+    participant Parser as arXiv HTML5 / Section Chunking
+    participant RAG as Transparent RAG Index
+    participant Vault as WikiVault Store
+
+    User->>Worker: POST /api/v1/reader/deploy (url / manual text)
+    Worker->>Robot: check_robots_allowed(url)
+    alt Crawling Disallowed & No Manual Text
+        Robot-->>Worker: False
+        Worker-->>User: status="robots_disallowed" (Prompt for manual context fallback)
+    else Crawling Allowed or User Manual Fallback
+        Worker->>HTTP: fetch_url_content(url) with redirect validation
+        HTTP-->>Worker: (html_content, final_url)
+        Worker->>Parser: Parse <article>, <section>, equations, abstract
+        Parser-->>Worker: Structured sections & tokens
+        Worker->>RAG: Index hierarchical chunks with score provenance
+        Worker->>Vault: Write structured markdown entry to wiki_vault/
+        Worker-->>User: status="completed", flashcards, wiki_path
+    end
+```
+
+---
+
+## 11. Cavecrew Subagent Delegation Protocol
+
+Marvis incorporates the **Cavecrew** subagent protocol (`cavecrew-investigator`, `cavecrew-builder`, `cavecrew-reviewer`) using compressed token contracts:
+- **Investigator**: Strict index report `<Header>:\n- path:line — \`symbol\` — short note\ntotals: <counts>.`
+- **Builder**: Exact diff blocks `<path:line-range> — <change <=10 words>.\nverified: <re-read OK | mismatch>.`
+- **Reviewer**: Categorized findings `path:line: <emoji> <severity>: <problem>. <fix>.\ntotals: N🔴 N🟡 N🔵 N❓`
+

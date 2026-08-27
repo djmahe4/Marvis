@@ -46,7 +46,7 @@ export interface AnalyzeBranch {
 }
 
 export interface AnalyzeResult {
-  session_id: string;
+  session_id?: string;
   task_id: string;
   branches: AnalyzeBranch[];
 }
