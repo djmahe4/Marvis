@@ -8,6 +8,9 @@ import SourcesDrawer from './SourcesDrawer';
 import ContentDrawer from './ContentDrawer';
 import ToolsMenu from './ToolsMenu';
 import SaveEntryDialog from './SaveEntryDialog';
+import { useQueryClient } from '@tanstack/react-query';
+import { request } from '../../../lib/api';
+import { queryKeys } from '../../../lib/queryKeys';
 import { useChatTurns, useSendChatMessage, useSaveResearchEntry } from './hooks';
 import {
   useCreateSession,
@@ -17,6 +20,7 @@ import {
 } from '../hooks';
 import { useDebouncedValue } from '../../../lib/useDebouncedValue';
 import type { AggregateResult, AnalyzeResult, ScrapeResult } from '../types';
+import type { ChatTurn } from './types';
 import type { ReasoningConfig, ResearchCluster, ResearchSession } from '../../../types';
 
 interface ResearchWorkspaceProps {
@@ -57,6 +61,7 @@ export const ResearchWorkspace: React.FC<ResearchWorkspaceProps> = ({
   const [trayPinned, setTrayPinned] = useState(false);
   const [selectedTurnIds, setSelectedTurnIds] = useState<Set<string>>(new Set());
 
+  const queryClient = useQueryClient();
   const createSessionMutation = useCreateSession();
   const loadSessionMutation = useLoadSession();
   const deleteSessionMutation = useDeleteSession();
@@ -152,15 +157,30 @@ export const ResearchWorkspace: React.FC<ResearchWorkspaceProps> = ({
   }, [stepResults]);
 
   const handleSend = (message: string, useSearch: boolean) => {
+    const safeReasoning = reasoningConfig || null;
     if (!activeSessionId) {
       createSessionMutation.mutate(
-        { name: message.slice(0, 40) || 'New Research', reasoningConfig },
+        { name: message.slice(0, 40) || 'New Research', reasoningConfig: safeReasoning },
         {
           onSuccess: (newSession) => {
+            applySessionData(newSession);
             onSessionChange?.(newSession.session_id);
             if (useSearch) {
               setTrayOpen(true);
             }
+            request<ChatTurn>(`/api/v1/research/sessions/${newSession.session_id}/chat`, {
+              method: 'POST',
+              body: {
+                message,
+                use_search: useSearch,
+                reasoning_config: safeReasoning,
+              },
+            })
+              .then((turn) => {
+                queryClient.invalidateQueries({ queryKey: queryKeys.research.chat(newSession.session_id) });
+                if (turn?.meta) setTrayOpen(true);
+              })
+              .catch((err) => console.error('Failed to send first chat message in new session:', err));
           },
         }
       );
@@ -170,7 +190,7 @@ export const ResearchWorkspace: React.FC<ResearchWorkspaceProps> = ({
       setTrayOpen(true);
     }
     sendChatMutation.mutate(
-      { message, useSearch, reasoningConfig },
+      { message, useSearch, reasoningConfig: safeReasoning },
       {
         onSuccess: (turn) => {
           if (turn.meta) setTrayOpen(true);

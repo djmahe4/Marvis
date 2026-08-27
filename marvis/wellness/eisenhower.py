@@ -117,7 +117,7 @@ class EisenhowerManager:
         for row in rows:
             try:
                 quadrant_enum = TaskQuadrant(row["quadrant"])
-            except ValueError:
+            except (ValueError, TypeError):
                 quadrant_enum = TaskQuadrant.Q4_ELIMINATE
 
             task_dict = {

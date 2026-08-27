@@ -336,8 +336,12 @@ class ReaderJobWorker:
 
     def submit_job(self, url: str = "", job_type: str = "blog", raw_text: Optional[str] = None) -> str:
         job_id = f"job_{uuid.uuid4().hex[:12]}"
+        extracted_title = f"Article: {url.split('/')[-1]}" if url else "Manual Text Ingest"
         self.jobs[job_id] = {
             "job_id": job_id,
+            "title": extracted_title,
+            "url": url,
+            "job_type": job_type,
             "status": ReaderJobStatus.PENDING.value,
             "progress": 0,
             "summary": "",
@@ -360,6 +364,8 @@ class ReaderJobWorker:
         if job_id not in self.jobs:
             return {
                 "job_id": job_id,
+                "title": "Unknown Job",
+                "url": "",
                 "status": "not_found",
                 "progress": 0,
                 "summary": "",
@@ -369,11 +375,20 @@ class ReaderJobWorker:
         job = self.jobs[job_id]
         return {
             "job_id": job["job_id"],
+            "title": job.get("title", f"Job {job_id[:6]}"),
+            "url": job.get("url", ""),
+            "job_type": job.get("job_type", "blog"),
             "status": job["status"],
             "progress": job.get("progress", 0),
             "summary": job.get("summary", ""),
             "flashcards": job.get("flashcards", []),
             "wiki_path": job.get("wiki_path", ""),
-            "error": job.get("error"),
+            "created_at": job.get("created_at", ""),
+            "error": job.get("error", None),
         }
+
+    def list_jobs(self) -> list[dict[str, Any]]:
+        """Return all tracked reader jobs sorted by creation time descending."""
+        return sorted(list(self.jobs.values()), key=lambda j: j.get("created_at", ""), reverse=True)
+
 

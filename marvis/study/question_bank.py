@@ -142,7 +142,7 @@ Example 2 (Coding):
 {
   "problem_type": "coding",
   "question": "Implement a Python function `hadamard_transform(state_vector)` that applies the 2x2 Hadamard matrix to a single-qubit state vector [alpha, beta].",
-  "starter_code": "import numpy as np\\n\\ndef hadamard_transform(state_vector):\\n    # TODO: apply H = (1/sqrt(2)) * [[1, 1], [1, -1]]\\n    pass",
+  "starter_code": "import numpy as np\n\ndef hadamard_transform(state_vector):\n    # TODO: apply H = (1/sqrt(2)) * [[1, 1], [1, -1]]\n    pass",
   "test_suite": [
     {"input": "[1, 0]", "expected": "[0.7071, 0.7071]"}
   ],

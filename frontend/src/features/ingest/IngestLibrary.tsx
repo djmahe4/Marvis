@@ -73,11 +73,21 @@ export const IngestLibrary: React.FC = () => {
 
             {isExpanded && (
               <div className="mt-3 pt-3 border-t border-white/10 text-xs text-gray-300 space-y-2">
-                {item.url && (
-                  <p className="break-all font-mono text-teal-400">
-                    <strong>URL:</strong> <a href={item.url} target="_blank" rel="noopener noreferrer" className="hover:underline">{item.url}</a>
-                  </p>
-                )}
+                {item.url && (() => {
+                  const isSafeUrl = /^https?:\/\//i.test(item.url.trim());
+                  return (
+                    <p className="break-all font-mono text-teal-400">
+                      <strong>URL:</strong>{' '}
+                      {isSafeUrl ? (
+                        <a href={item.url} target="_blank" rel="noopener noreferrer" className="hover:underline">
+                          {item.url}
+                        </a>
+                      ) : (
+                        <span className="text-teal-300">{item.url}</span>
+                      )}
+                    </p>
+                  );
+                })()}
                 {item.body && (
                   <div className="bg-black/40 p-2.5 rounded border border-white/5 font-mono whitespace-pre-wrap max-h-60 overflow-y-auto">
                     {item.body}

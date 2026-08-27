@@ -915,6 +915,33 @@ Asynchronously ingests blogs, external documentation, or arXiv HTML5 papers (`ht
 ### `GET /api/v1/reader/jobs/{job_id}`
 Returns job status, progress %, generated Ebbinghaus flashcards, and compiled WikiVault markdown path.
 
+### `GET /api/v1/reader/jobs`
+Returns the list of all active, queued, and completed reader jobs along with their extracted card counts and metadata.
+
+* **Response**:
+  ```json
+  [
+    {
+      "job_id": "job_a1b2c3d4e5f6",
+      "title": "Article: 2403.05530",
+      "url": "https://arxiv.org/html/2403.05530",
+      "job_type": "paper",
+      "status": "completed",
+      "progress": 100,
+      "summary": "Key technical findings and architectural breakdown...",
+      "flashcards": [
+        {
+          "front": "What is the primary breakthrough in this architecture?",
+          "back": "Near-linear scaling with localized self-attention blocks."
+        }
+      ],
+      "wiki_path": "wiki_vault/paper_2403_05530_a1b2c3.md",
+      "created_at": "2026-08-27T17:22:00Z",
+      "error": null
+    }
+  ]
+  ```
+
 ---
 
 ## 21. Episodic & Semantic Memory

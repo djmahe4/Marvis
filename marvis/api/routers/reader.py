@@ -28,11 +28,16 @@ class ReaderDeployRequest(BaseModel):
 
 class ReaderJobResponse(BaseModel):
     job_id: str
+    title: str = ""
+    url: str = ""
+    job_type: str = "blog"
     status: str
     progress: int = 0
     summary: str = ""
     flashcards: List[dict[str, Any]] = Field(default_factory=list)
     wiki_path: str = ""
+    created_at: str = ""
+    error: Optional[str] = None
 
 
 @router.post("/deploy")
@@ -51,8 +56,16 @@ def deploy_reader_job(request: ReaderDeployRequest) -> dict[str, str]:
     }
 
 
+@router.get("/jobs", response_model=List[ReaderJobResponse])
+def list_reader_jobs() -> list[dict[str, Any]]:
+    """Retrieve all submitted and indexed reader jobs."""
+    worker = get_reader_worker()
+    return worker.list_jobs()
+
+
 @router.get("/jobs/{job_id}", response_model=ReaderJobResponse)
 def get_reader_job(job_id: str) -> dict[str, Any]:
     """Retrieve the current processing status and results of a reader job."""
     worker = get_reader_worker()
     return worker.get_job_status(job_id)
+
