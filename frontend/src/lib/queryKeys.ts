@@ -34,6 +34,12 @@ export const queryKeys = {
   research: {
     defaultSources: ['research', 'default-sources'] as const,
     sourceSearch: (query: string) => ['research', 'sources', query] as const,
+    index: ['research', 'index'] as const,
+    chat: (sessionId: string) => ['research', 'chat', sessionId] as const,
+  },
+  wiki: {
+    vault: ['wiki-vault'] as const,
+    tags: ['wiki-vault', 'tags'] as const,
   },
   tasks: {
     all: ['tasks'] as const,

@@ -1,20 +1,21 @@
 import React from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import ResearchAggregator from './ResearchAggregator';
+import ResearchWorkspace from './chat/ResearchWorkspace';
 import { useWorkspace } from '../../shell/WorkspaceContext';
 
-// Route wrapper for /research/:sessionId. ResearchAggregator's internals are
-// unmodified (per the plan); only how it gets/sets the active session
-// changes -- from App.tsx's local useState to the route param, kept in sync
-// with WorkspaceContext so a page refresh or deep link restores correctly
-// and reasoningConfig hand-off with the Circuit Builder keeps working.
+// Route wrapper for /research/:sessionId. Renders the chat-first
+// ResearchWorkspace (replacing the old panel-stack ResearchAggregator); only
+// how it gets/sets the active session changes -- from App.tsx's local
+// useState to the route param, kept in sync with WorkspaceContext so a page
+// refresh or deep link restores correctly and reasoningConfig hand-off with
+// the Circuit Builder keeps working.
 export const ResearchWorkspaceRoute: React.FC = () => {
   const { sessionId } = useParams<{ sessionId: string }>();
   const navigate = useNavigate();
   const { reasoningConfig, setReasoningConfig, setActiveSessionId } = useWorkspace();
 
   // "new" is the SessionSwitcher's "Open Workspace" affordance -- no session
-  // selected yet, ResearchAggregator can still create one.
+  // selected yet, ResearchWorkspace can still create one.
   const activeSessionId = sessionId && sessionId !== 'new' ? sessionId : null;
 
   const handleSessionChange = (id: string | null) => {
@@ -23,7 +24,7 @@ export const ResearchWorkspaceRoute: React.FC = () => {
   };
 
   return (
-    <ResearchAggregator
+    <ResearchWorkspace
       reasoningConfig={reasoningConfig}
       activeSessionId={activeSessionId}
       onSessionChange={handleSessionChange}

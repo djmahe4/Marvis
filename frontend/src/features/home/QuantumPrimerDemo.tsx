@@ -11,7 +11,7 @@
 // apply_ry/apply_phase/apply_rx/swap_lanes/barrier for the source of truth.
 import React, { useState } from 'react';
 import {
-  Zap, GitMerge, ShieldAlert, Sliders, CheckCircle, RefreshCw, Sparkles, Layers,
+  Zap, GitMerge, ShieldAlert, Sliders, CheckCircle, RefreshCw, Sparkles,
   Play, EyeOff, Repeat, PauseOctagon, Waves, ArrowRightLeft,
 } from 'lucide-react';
 import Panel from '../../ui/Panel';

@@ -26,7 +26,6 @@ import {
   useUpdateCircuit,
   useAttachCircuit,
   useCompileCircuitV2,
-  useRunCircuit,
 } from './hooks';
 import RunPanel from './RunPanel';
 

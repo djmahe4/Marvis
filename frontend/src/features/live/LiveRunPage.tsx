@@ -40,10 +40,12 @@ export const LiveRunPage: React.FC = () => {
     if (halted) {
       resumeMutation.mutate(sessionId, {
         onSuccess: () => setHalted(false),
+        onError: (err) => console.error('Failed to resume session:', err),
       });
     } else {
       pauseMutation.mutate(sessionId, {
         onSuccess: () => setHalted(true),
+        onError: (err) => console.error('Failed to pause session:', err),
       });
     }
   };
@@ -53,10 +55,13 @@ export const LiveRunPage: React.FC = () => {
       const ev = raw as WsEvent;
       if (ev.session_id && ev.session_id !== sessionId) return;
 
-      setEvents((prev) => [
-        ...prev,
-        { type: ev.type, column: ev.column ?? -1, ts: new Date().toLocaleTimeString() },
-      ]);
+      setEvents((prev) => {
+        const next = [
+          ...prev,
+          { type: ev.type, column: ev.column ?? -1, ts: new Date().toLocaleTimeString() },
+        ];
+        return next.length > 250 ? next.slice(-250) : next;
+      });
 
       if (ev.type === 'circuit_measurement' || ev.type === 'measurement') {
         setRequiresHitl(true);
@@ -91,10 +96,14 @@ export const LiveRunPage: React.FC = () => {
       ...events.map((e) => `- \`${e.ts}\` **${e.type}** col=${e.column}`),
     ];
     const blob = new Blob([lines.join('\n')], { type: 'text/markdown' });
+    const blobUrl = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
+    a.href = blobUrl;
     a.download = `marvis-brain-${snap.session_id.slice(0, 8)}.md`;
+    document.body.appendChild(a);
     a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(blobUrl);
   };
 
   return (

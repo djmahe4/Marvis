@@ -207,7 +207,7 @@ export const FolderTreeSidebar: React.FC<FolderTreeSidebarProps> = ({
 
       {/* New Folder Modal */}
       {showFolderModal && (
-        <Modal isOpen={showFolderModal} onClose={() => setShowFolderModal(false)} title="Create New Folder">
+        <Modal open={showFolderModal} onClose={() => setShowFolderModal(false)} title="Create New Folder">
           <div className="space-y-4">
             <p className="text-xs text-gray-400">
               Enter relative folder path (e.g. <code className="text-indigo-300">Research/Security</code> or <code className="text-indigo-300">Architecture</code>).
@@ -221,7 +221,7 @@ export const FolderTreeSidebar: React.FC<FolderTreeSidebarProps> = ({
               autoFocus
             />
             <div className="flex justify-end gap-2">
-              <Button variant="secondary" onClick={() => setShowFolderModal(false)}>
+              <Button variant="glass" onClick={() => setShowFolderModal(false)}>
                 Cancel
               </Button>
               <Button variant="primary" onClick={handleCreateFolderSubmit} disabled={!newFolderName.trim()}>

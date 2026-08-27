@@ -4,7 +4,7 @@ import type { WikiDocument } from './hooks';
 import FolderTreeSidebar from './FolderTreeSidebar';
 import MarkdownWikiEditor from './MarkdownWikiEditor';
 import { Panel, Button, Spinner, ErrorState, EmptyState } from '../../ui';
-import { BookOpen, Plus, Sparkles, Folder } from 'lucide-react';
+import { BookOpen, Plus } from 'lucide-react';
 
 export const WikiVaultPage: React.FC = () => {
   const { data: vault, isLoading, isError, refetch } = useWikiVault();

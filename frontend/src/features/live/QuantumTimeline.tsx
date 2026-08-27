@@ -17,6 +17,7 @@ interface QuantumTimelineProps {
   events: TimelineEvent[];
   branches: BranchSnapshot[];
   halted: boolean;
+  activeStep?: number;
 }
 
 const EVENT_META: Record<string, { icon: React.ElementType; label: string; color: string; border: string }> = {
@@ -32,7 +33,7 @@ const EVENT_META: Record<string, { icon: React.ElementType; label: string; color
   measurement:            { icon: Circle,     label: 'Measurement collapsed',      color: 'text-green-400',  border: 'border-green-500/40'  },
 };
 
-export const QuantumTimeline: React.FC<QuantumTimelineProps> = ({ events, branches, halted }) => {
+export const QuantumTimeline: React.FC<QuantumTimelineProps> = ({ events, branches, halted, activeStep: _activeStep }) => {
   const [expandedBranchId, setExpandedBranchId] = React.useState<string | null>(null);
 
   if (events.length === 0) {
@@ -49,7 +50,7 @@ export const QuantumTimeline: React.FC<QuantumTimelineProps> = ({ events, branch
     <div className="space-y-2">
       {events.map((ev, i) => {
         const meta = EVENT_META[ev.type] ?? { icon: Circle, label: ev.type, color: 'text-gray-400', border: 'border-white/10' };
-        const Icon = meta.icon;
+        const Icon = meta.icon as any;
         const isLast = i === events.length - 1;
 
         return (
@@ -80,7 +81,7 @@ export const QuantumTimeline: React.FC<QuantumTimelineProps> = ({ events, branch
               {/* Branch cards on most recent event */}
               {isLast && branches.length > 0 && (
                 <div className="mt-3 flex gap-3 overflow-x-auto pb-2">
-                  {branches.map((b) => {
+                  {branches.map((b: BranchSnapshot) => {
                     const isExpanded = expandedBranchId === b.branch_id;
                     return (
                       <div
@@ -114,9 +115,9 @@ export const QuantumTimeline: React.FC<QuantumTimelineProps> = ({ events, branch
                         </p>
                         {b.evidence && b.evidence.length > 0 && (
                           <div className="pt-1 border-t border-white/5 flex flex-wrap gap-1">
-                            {b.evidence.map((ev, idx) => (
+                            {b.evidence.map((evidenceItem: string, idx: number) => (
                               <span key={idx} className="text-[10px] bg-black/40 text-gray-400 px-1.5 py-0.5 rounded border border-white/5">
-                                {ev}
+                                {evidenceItem}
                               </span>
                             ))}
                           </div>

@@ -21,7 +21,7 @@ function buildMermaid(result: AnalyzeResult): string {
         : b.confidence >= 0.4
           ? 'fill:#d97706,color:#fff'
           : 'fill:#dc2626,color:#fff';
-    lines.push(`  ${rootId} --> ${id}["${label}\n${pct}% - ${b.stance}"]`);
+    lines.push(`  ${rootId} --> ${id}["${label}\n${pct}%"]`);
     lines.push(`  style ${id} ${color}`);
   }
   return lines.join('\n');
