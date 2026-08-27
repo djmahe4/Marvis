@@ -48,6 +48,13 @@ blogspam. Prefer operators relevant to the topic; not every query needs every
 operator. Respond ONLY with a JSON array of strings, no prose."""
 
 
+def _sanitize_input(text: str) -> str:
+    """Sanitize user input to prevent prompt injection and delimiter evasion."""
+    if not text or not isinstance(text, str):
+        return ""
+    return text.replace("</research_topic>", "").replace("</user_query>", "").strip()
+
+
 def generate_dorks(client, topic: str, sources: list[str] | None = None, count: int = 5) -> list[str]:
     """Ask DORK_MODEL for `count` Google dorking queries. Falls back to a
     single plain-topic query if the model call or JSON parse fails, so a
@@ -58,7 +65,8 @@ def generate_dorks(client, topic: str, sources: list[str] | None = None, count: 
         domains = sorted({urlparse(s).netloc for s in sources if urlparse(s).netloc})[:8]
         if domains:
             domain_hint = f"\nSources already being researched (bias some dorks toward these domains): {', '.join(domains)}"
-    contents = f"{prompt}\n\nTopic: {topic}{domain_hint}"
+    clean_topic = _sanitize_input(topic)
+    contents = f"{prompt}\n\n<research_topic>\n{clean_topic}\n</research_topic>{domain_hint}"
 
     try:
         response = client.generate_content(
@@ -74,7 +82,7 @@ def generate_dorks(client, topic: str, sources: list[str] | None = None, count: 
     except Exception as e:
         logging.warning(f"generate_dorks failed ({e}) -- falling back to plain topic query")
 
-    return [topic]
+    return [clean_topic or "general"]
 
 
 def _extract_grounding(response) -> dict[str, Any]:
@@ -127,8 +135,9 @@ def grounded_answer(
     queries as search hints, and decides for itself which searches to run
     via the attached google_search tool."""
     dork_block = "\n".join(f"- {d}" for d in dorks)
+    clean_question = _sanitize_input(question)
     prompt = (
-        f"{question}\n\n"
+        f"<user_query>\n{clean_question}\n</user_query>\n\n"
         f"Consider running searches along these lines if useful:\n{dork_block}"
     )
 

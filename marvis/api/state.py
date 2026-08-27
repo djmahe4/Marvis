@@ -300,7 +300,7 @@ _seed_default_circuit()
 reasoning_sessions: dict[str, dict[str, Any]] = {}
 
 wiki = QuantumWiki(store=wiki_store)
-wiki_vault = WikiVaultStore()
+wiki_vault = WikiVaultStore(vault_dir=(DATA_DIR / "vault") if PERSIST_ENABLED else None)
 temporal_system = TemporalSnapshotSystem(store=temporal_store)
 cve_fetcher = CVEFetcher()
 cve_memory = CVEMemory(db_path=DB_PATH)
@@ -339,6 +339,8 @@ def _restore_persisted_state() -> None:
     wiki.articles.update(wiki_store.load_all())
     if not wiki.articles:
         _seed_default_wiki()
+
+    wiki_vault.load_from_disk()
 
     temporal_system._snapshots = [
         Snapshot(state_id=sid, data=data) for sid, data in temporal_store.load_all()

@@ -127,6 +127,35 @@ def search_research_sources(query: str = "") -> list[dict[str, Any]]:
     return research_memory.search_sources(query)
 
 
+@router.get("/api/v1/research/index")
+def get_research_index() -> dict[str, Any]:
+    """A merged, browsable view of every source list (curated defaults plus
+    user-owned) and the persisted sources gathered from them so far -- backs
+    the Sources drawer's 'GitHub lists / indexed blogs & sites' browser.
+    Read-only over existing stores; nothing new is fetched here."""
+    source_list_store = deps.resolve("source_list_store")
+    user_lists = source_list_store.list_lists() if source_list_store is not None else []
+
+    default_lists = [
+        {"list_id": None, "name": label, "entries": [{"url": u} for u in urls], "is_seed": True}
+        for label, urls in DEFAULT_SOURCE_LISTS.items()
+    ]
+
+    persisted = research_memory.search_sources("")
+    domain_counts: dict[str, int] = {}
+    for source in persisted:
+        domain = source.get("domain")
+        if domain:
+            domain_counts[domain] = domain_counts.get(domain, 0) + 1
+
+    return {
+        "default_lists": default_lists,
+        "user_lists": user_lists,
+        "domain_counts": domain_counts,
+        "total_sources": len(persisted),
+    }
+
+
 @router.post("/api/v1/research/analyze")
 async def analyze_research(request: ResearchAnalyzeRequest) -> dict[str, Any]:
     """On-command agentic analysis: seed the quantum reasoning loop from a

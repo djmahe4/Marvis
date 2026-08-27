@@ -53,7 +53,7 @@ class QuestionBankEngine:
         self.questions[question_id] = question_item
         return question_item
 
-    def evaluate_answer(self, question_id: str, student_answer: str) -> dict:
+    def evaluate_answer(self, question_id: str, student_answer: Optional[str]) -> dict:
         """Evaluates student's answer against the target question."""
         question_item = self.questions.get(question_id)
         if not question_item:
@@ -67,6 +67,13 @@ class QuestionBankEngine:
         hints = question_item.get("hints", [])
         p_type = question_item.get("problem_type")
 
+        if student_answer is None or not str(student_answer).strip():
+            return {
+                "is_correct": False,
+                "feedback": "No answer provided.",
+                "hints": hints,
+            }
+
         if not correct_answer:
             # Open-ended or test-suite driven
             return {
@@ -76,7 +83,7 @@ class QuestionBankEngine:
             }
 
         # Normalize answers for comparison
-        clean_student = student_answer.strip().lower()
+        clean_student = str(student_answer).strip().lower()
         clean_correct = str(correct_answer).strip().lower()
 
         if p_type == ProblemType.MCQ.value:
@@ -107,8 +114,14 @@ class QuestionBankEngine:
         problem_types: Optional[List[str]] = None,
     ) -> List[dict]:
         """Generates dynamic practice problems using few-shot structured LLM prompting."""
+        if not topic or not isinstance(topic, str):
+            topic = "General"
+        sanitized_topic = topic.replace("\n", " ").replace('"', '\\"')[:200]
+        sanitized_difficulty = str(difficulty).replace("\n", " ").replace('"', '\\"')[:50]
+
         if problem_types is None:
             problem_types = ["mcq", "short_answer", "coding", "derivation"]
+        allowed_types = [p for p in problem_types if p in {"mcq", "short_answer", "coding", "derivation"}]
 
         few_shot_examples = """
 Example 1 (MCQ):
@@ -129,7 +142,7 @@ Example 2 (Coding):
 {
   "problem_type": "coding",
   "question": "Implement a Python function `hadamard_transform(state_vector)` that applies the 2x2 Hadamard matrix to a single-qubit state vector [alpha, beta].",
-  "starter_code": "import numpy as np\n\ndef hadamard_transform(state_vector):\n    # TODO: apply H = (1/sqrt(2)) * [[1, 1], [1, -1]]\n    pass",
+  "starter_code": "import numpy as np\\n\\ndef hadamard_transform(state_vector):\\n    # TODO: apply H = (1/sqrt(2)) * [[1, 1], [1, -1]]\\n    pass",
   "test_suite": [
     {"input": "[1, 0]", "expected": "[0.7071, 0.7071]"}
   ],
@@ -137,9 +150,9 @@ Example 2 (Coding):
 }
 """
 
-        prompt = f"""You are a master technical educator. Generate {count} high-quality, practical practice problems for the topic "{topic}" at a "{difficulty}" difficulty level.
+        prompt = f"""You are a master technical educator. Generate {count} high-quality, practical practice problems for the topic "{sanitized_topic}" at a "{sanitized_difficulty}" difficulty level.
 
-Allowed problem types: {', '.join(problem_types)}
+Allowed problem types: {', '.join(allowed_types)}
 
 Use few-shot examples for style:
 {few_shot_examples}
@@ -163,44 +176,66 @@ Return a valid JSON array of objects with keys:
             raw = resp.text if hasattr(resp, "text") else str(resp)
             import json
             items = json.loads(raw)
-            if isinstance(items, dict) and "questions" in items:
-                items = items["questions"]
+            if isinstance(items, dict):
+                if "questions" in items and isinstance(items["questions"], list):
+                    items = items["questions"]
+                else:
+                    items = [items]
+            if not isinstance(items, list):
+                items = []
+
             created = []
             for item in items:
+                if not isinstance(item, dict):
+                    continue
                 q = self.create_question(
                     problem_type=item.get("problem_type", "short_answer"),
-                    question=item.get("question", f"Question on {topic}"),
-                    options=item.get("options"),
-                    correct_answer=item.get("correct_answer"),
+                    question=item.get("question", f"Question on {sanitized_topic}"),
+                    options=item.get("options") if isinstance(item.get("options"), list) else None,
+                    correct_answer=str(item.get("correct_answer")) if item.get("correct_answer") is not None else None,
                     starter_code=item.get("starter_code"),
-                    test_suite=item.get("test_suite"),
-                    topic=topic
+                    test_suite=item.get("test_suite") if isinstance(item.get("test_suite"), list) else None,
+                    topic=sanitized_topic
                 )
-                if "hints" in item and item["hints"]:
+                if "hints" in item and isinstance(item["hints"], list):
                     q["hints"] = item["hints"]
                 created.append(q)
-            return created
-        except Exception as e:
+            return created if created else self.batch_generate_questions(sanitized_topic, count=count, difficulty=sanitized_difficulty)
+        except Exception:
             # Fallback to local structured generator
-            return self.batch_generate_questions(topic, count=count, difficulty=difficulty)
+            return self.batch_generate_questions(sanitized_topic, count=count, difficulty=sanitized_difficulty)
 
     def evaluate_with_llm(
         self,
         genai_client: Any,
         question_id: str,
-        student_answer: str,
+        student_answer: Optional[str],
     ) -> dict:
         """Evaluates conceptual or coding answer using multi-step LLM reasoning."""
         q = self.questions.get(question_id)
         if not q:
             return {"is_correct": False, "feedback": "Question not found.", "hints": []}
 
-        prompt = f"""You are an insightful technical tutor.
+        if student_answer is None or not str(student_answer).strip():
+            return {
+                "is_correct": False,
+                "confidence_score": 1.0,
+                "feedback": "No student answer submitted.",
+                "hints": q.get("hints", []),
+            }
+
+        # Sanitize student answer to prevent prompt injection escape
+        clean_input = str(student_answer).replace("'''", "   ").replace('"""', '   ')[:4000]
+
+        prompt = f"""You are an insightful technical tutor evaluating student work.
 Question: {q.get('question')}
 Type: {q.get('problem_type')}
 Expected Target Answer: {q.get('correct_answer')}
+
 Student's Submitted Answer:
-\"\"\"{student_answer}\"\"\"
+<student_response>
+{clean_input}
+</student_response>
 
 Analyze the student's answer for conceptual accuracy, partial correctness, edge cases, and misconceptions.
 Return valid JSON with:
@@ -219,7 +254,10 @@ Return valid JSON with:
             )
             import json
             raw = resp.text if hasattr(resp, "text") else str(resp)
-            return json.loads(raw)
+            data = json.loads(raw)
+            if isinstance(data, dict):
+                return data
+            return self.evaluate_answer(question_id, student_answer)
         except Exception:
             return self.evaluate_answer(question_id, student_answer)
 

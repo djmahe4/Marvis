@@ -66,8 +66,39 @@ def get_wiki_vault() -> dict[str, Any]:
 @router.post("/wiki/vault/save")
 def save_wiki_vault_doc(request: WikiVaultSaveRequest) -> dict[str, Any]:
     vault = deps.get_wiki_vault()
-    doc = vault.save_document(request.folder, request.title, request.content)
+    content = vault.compose_content(
+        request.content,
+        {
+            "tags": request.tags,
+            "sources": request.sources,
+            "session_id": request.session_id,
+            "chaos": request.chaos,
+        },
+    )
+    doc = vault.save_document(request.folder, request.title, content)
     return doc.__dict__
+
+
+@router.get("/wiki/vault/tags")
+def get_wiki_vault_tags() -> list[str]:
+    vault = deps.get_wiki_vault()
+    return vault.list_tags()
+
+
+@router.get("/wiki/vault/search")
+def search_wiki_vault(query: str = "", tags: str = "", since: str | None = None) -> list[dict[str, Any]]:
+    vault = deps.get_wiki_vault()
+    tag_list = [t for t in tags.split(",") if t] if tags else None
+    return vault.search(query, tags=tag_list, since=since)
+
+
+@router.delete("/wiki/vault/{doc_id:path}")
+def delete_wiki_vault_doc(doc_id: str) -> dict[str, Any]:
+    vault = deps.get_wiki_vault()
+    deleted = vault.delete_document(doc_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="document not found")
+    return {"deleted": doc_id}
 
 
 @router.get("/wiki/mentions")

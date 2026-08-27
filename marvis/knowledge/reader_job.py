@@ -13,11 +13,30 @@ from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 from typing import Any, Optional
+import ipaddress
+import json
+import socket
+
+try:
+    import yaml
+except ImportError:
+    yaml = None  # type: ignore
 
 from marvis.knowledge.transparent_rag import TransparentRAG
 from marvis.study.ebbinghaus import EbbinghausScheduler
 
 DEFAULT_USER_AGENT = "MarvisStudyAgent/1.0 (+https://github.com/djmahe4/Marvis)"
+
+
+def _dump_yaml_frontmatter(metadata: dict[str, Any]) -> str:
+    """Safely dump YAML frontmatter to prevent injection attacks."""
+    if yaml is not None:
+        return yaml.safe_dump(metadata, sort_keys=False).strip()
+    lines = []
+    for k, v in metadata.items():
+        val_str = json.dumps(v) if isinstance(v, (str, list, dict)) else str(v)
+        lines.append(f"{k}: {val_str}")
+    return "\n".join(lines)
 
 
 class ReaderJobStatus(str, Enum):
@@ -49,11 +68,30 @@ def check_robots_allowed(url: str, user_agent: str = DEFAULT_USER_AGENT, timeout
 
 
 def _is_safe_host(hostname: str) -> bool:
-    """Check that hostname is not a loopback or dangerous private address."""
-    lower_host = hostname.lower()
+    """Check that hostname is not a loopback, link-local, private, or dangerous address via DNS resolution."""
+    if not hostname:
+        return False
+    lower_host = hostname.lower().strip()
     blocked_hosts = {"localhost", "127.0.0.1", "::1", "0.0.0.0", "169.254.169.254"}
     if lower_host in blocked_hosts or lower_host.endswith(".local") or lower_host.endswith(".internal"):
         return False
+
+    try:
+        addr_info = socket.getaddrinfo(lower_host, None)
+        for _, _, _, _, sockaddr in addr_info:
+            ip_str = sockaddr[0]
+            ip_obj = ipaddress.ip_address(ip_str)
+            if (
+                ip_obj.is_private
+                or ip_obj.is_loopback
+                or ip_obj.is_link_local
+                or ip_obj.is_reserved
+                or ip_obj.is_multicast
+            ):
+                return False
+    except (socket.gaierror, ValueError):
+        pass
+
     return True
 
 
@@ -252,13 +290,17 @@ class ReaderJobWorker:
             self.vault_dir.mkdir(parents=True, exist_ok=True)
             wiki_path = self.vault_dir / wiki_filename
 
+            fm_data = {
+                "title": title,
+                "url": url,
+                "type": job_type,
+                "job_id": job_id,
+                "doc_id": doc_id,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+            }
+            fm_text = _dump_yaml_frontmatter(fm_data)
             wiki_md = f"""---
-title: "{title}"
-url: "{url}"
-type: "{job_type}"
-job_id: "{job_id}"
-doc_id: "{doc_id}"
-created_at: "{datetime.now(timezone.utc).isoformat()}"
+{fm_text}
 ---
 
 # {title}

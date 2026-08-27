@@ -14,20 +14,20 @@ class OCDSupportEngine:
     """Detects loop/reassurance patterns and provides grounding exercises."""
 
     REASSURANCE_PATTERNS = [
-        r"\bare you sure\b",
-        r"\bis it (really )?(safe|ok|fine|dangerous|ruined|contaminated)\b",
-        r"\bwhat if\b",
-        r"\bpromise me\b",
-        r"\bcan you guarantee\b",
-        r"\bdid i (mess up|make a mistake|hurt someone|leave.*open|leave.*on)\b",
-        r"\bwill anything bad happen\b",
-        r"\btell me again\b",
-        r"\bdouble check\b",
-        r"\bcertain\b",
-        r"\b100%\b",
-        r"\bright about\b",
-        r"\bmiss(ed)? anything\b",
-        r"\bmiss(ed)? nothing\b",
+        re.compile(r"\bare you sure\b", re.IGNORECASE),
+        re.compile(r"\bis it (really )?(safe|ok|fine|dangerous|ruined|contaminated)\b", re.IGNORECASE),
+        re.compile(r"\bwhat if\b", re.IGNORECASE),
+        re.compile(r"\bpromise me\b", re.IGNORECASE),
+        re.compile(r"\bcan you guarantee\b", re.IGNORECASE),
+        re.compile(r"\bdid i (mess up|make a mistake|hurt someone|leave.*open|leave.*on)\b", re.IGNORECASE),
+        re.compile(r"\bwill anything bad happen\b", re.IGNORECASE),
+        re.compile(r"\btell me again\b", re.IGNORECASE),
+        re.compile(r"\bdouble check\b", re.IGNORECASE),
+        re.compile(r"\bcertain\b", re.IGNORECASE),
+        re.compile(r"\b100%\b", re.IGNORECASE),
+        re.compile(r"\bright about\b", re.IGNORECASE),
+        re.compile(r"\bmiss(ed)? anything\b", re.IGNORECASE),
+        re.compile(r"\bmiss(ed)? nothing\b", re.IGNORECASE),
     ]
 
     def analyze_interaction_pattern(self, recent_queries: list[str]) -> tuple[bool, str]:
@@ -37,11 +37,13 @@ class OCDSupportEngine:
 
         reassurance_count = 0
         for query in recent_queries:
-            cleaned = query.strip().lower()
-            if any(re.search(pat, cleaned) for pat in self.REASSURANCE_PATTERNS):
+            if not query or not isinstance(query, str):
+                continue
+            cleaned = query.strip()
+            if any(pat.search(cleaned) for pat in self.REASSURANCE_PATTERNS):
                 reassurance_count += 1
 
-        normalized_queries = [q.strip().lower() for q in recent_queries if q.strip()]
+        normalized_queries = [q.strip().lower() for q in recent_queries if isinstance(q, str) and q.strip()]
         unique_queries = set(normalized_queries)
         is_repetitive = len(normalized_queries) >= 3 and len(unique_queries) <= (len(normalized_queries) // 2 + 1)
         is_reassurance_seeking = reassurance_count >= 2 or (len(recent_queries) <= 2 and reassurance_count >= 1)
@@ -59,9 +61,15 @@ class OCDSupportEngine:
 
         return is_flagged, advice
 
-    def get_grounding_exercise(self, technique: GroundingTechnique) -> dict:
+    def get_grounding_exercise(self, technique: GroundingTechnique | str) -> dict:
         """Return the structured protocol for the requested grounding technique."""
-        if technique == GroundingTechnique.FIVE_SENSES or technique == GroundingTechnique.FIVE_SENSES.value:
+        if isinstance(technique, str):
+            try:
+                technique = GroundingTechnique(technique.lower())
+            except ValueError:
+                raise ValueError(f"Unknown grounding technique: {technique}")
+
+        if technique == GroundingTechnique.FIVE_SENSES:
             return {
                 "technique": GroundingTechnique.FIVE_SENSES.value,
                 "title": "5-4-3-2-1 Sensory Grounding",

@@ -1,9 +1,9 @@
 """Eisenhower Matrix manager with SQLite persistence."""
 
+from datetime import datetime, timezone
 from enum import Enum
 import sqlite3
 import uuid
-from datetime import datetime
 from typing import Optional
 
 
@@ -66,7 +66,7 @@ class EisenhowerManager:
         """Add a new task categorized into its corresponding Eisenhower quadrant."""
         task_id = str(uuid.uuid4())
         quadrant = self.determine_quadrant(urgent, important)
-        now_str = datetime.utcnow().isoformat()
+        now_str = datetime.now(timezone.utc).isoformat()
 
         with self._get_connection() as conn:
             conn.execute(
@@ -115,13 +115,17 @@ class EisenhowerManager:
             rows = cursor.fetchall()
 
         for row in rows:
-            quadrant_enum = TaskQuadrant(row["quadrant"])
+            try:
+                quadrant_enum = TaskQuadrant(row["quadrant"])
+            except ValueError:
+                quadrant_enum = TaskQuadrant.Q4_ELIMINATE
+
             task_dict = {
                 "id": row["id"],
                 "title": row["title"],
                 "urgent": bool(row["urgent"]),
                 "important": bool(row["important"]),
-                "quadrant": row["quadrant"],
+                "quadrant": quadrant_enum.value,
                 "due_date": row["due_date"],
                 "done": bool(row["done"]),
                 "created_at": row["created_at"],
@@ -133,7 +137,7 @@ class EisenhowerManager:
 
     def toggle_task_done(self, task_id: str, done: bool = True) -> dict:
         """Mark a task as done or undone."""
-        now_str = datetime.utcnow().isoformat()
+        now_str = datetime.now(timezone.utc).isoformat()
         with self._get_connection() as conn:
             cursor = conn.execute(
                 """

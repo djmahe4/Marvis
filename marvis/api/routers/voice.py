@@ -113,6 +113,20 @@ class VoiceSettingsResponse(BaseModel):
 # --- Whisper Model Cache ---
 
 
+def normalize_whisper_model(model_name: str) -> str:
+    """Normalize user request model string (e.g. 'whisper-large-v3', 'whisper-turbo', 'base') to valid whisper model ID."""
+    name = (model_name or "base").lower().strip()
+    if name.startswith("whisper-"):
+        name = name[len("whisper-"):]
+    valid_models = {"tiny", "base", "small", "medium", "large", "large-v1", "large-v2", "large-v3", "turbo"}
+    if name in valid_models:
+        return name
+    for valid in ["large-v3", "large-v2", "large", "turbo", "medium", "small", "base", "tiny"]:
+        if valid in name:
+            return valid
+    return "base"
+
+
 class WhisperModelCache:
     """Thread-safe singleton for preloaded Whisper models to avoid re-reading disk weights on every request."""
 
@@ -130,7 +144,7 @@ class WhisperModelCache:
             return cls._instance
 
     def get_model(self, name: str = "base") -> Any:
-        clean_name = "base" if "base" in name else "turbo" if "turbo" in name else "tiny" if "tiny" in name else "base"
+        clean_name = normalize_whisper_model(name)
         with self._lock:
             if clean_name not in self._models:
                 import whisper
@@ -280,7 +294,7 @@ async def transcribe_audio(request: Request) -> TranscribeResponse:
             tmp_path = tmp.name
 
         try:
-            whisper_model_name = "base" if "base" in req_model else "turbo" if "turbo" in req_model else "tiny"
+            whisper_model_name = normalize_whisper_model(req_model)
             model_instance = WhisperModelCache.get_instance().get_model(whisper_model_name)
             result = model_instance.transcribe(tmp_path, language=req_lang if req_lang != "auto" else None)
             transcribed_text = result.get("text", "").strip()

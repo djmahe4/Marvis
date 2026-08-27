@@ -25,7 +25,7 @@ STOP_DENSITY = {
 SYMBOL_MAP = {
     "the": "·", "a": "·", "an": "·",
     "of": "/", "in": "/", "on": "/", "at": "/", "to": "/",
-    "and": "+", "or": "+", "but": "+",
+    "and": "*", "or": "+", "but": "+",
     "is": "=", "are": "=", "was": "=", "were": "=",
     "that": "→", "which": "→", "who": "→",
     "with": "@", "by": "@", "from": "@", "for": "@",
